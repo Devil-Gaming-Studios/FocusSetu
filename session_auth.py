@@ -1,0 +1,141 @@
+"""Supabase Auth via server-only transport. Browser receives HttpOnly cookies only."""
+import base64, hashlib, json, os, re, threading, time, urllib.error, urllib.request, uuid
+from collections import OrderedDict
+from http.cookies import SimpleCookie
+from urllib.parse import urlsplit, urlencode
+
+class AuthError(Exception): pass
+class AuthUnavailable(Exception): pass
+CACHE=OrderedDict()
+LOCK=threading.Lock()
+MAX_CACHE=256
+CACHE_TTL=20
+
+def settings():
+    url=os.getenv("SUPABASE_URL","").strip().rstrip("/")
+    key=(os.getenv("SUPABASE_PUBLISHABLE_KEY") or os.getenv("SUPABASE_ANON_KEY") or "").strip()
+    return url,key
+
+def configured():
+    url,key=settings()
+    try: parts=urlsplit(url)
+    except ValueError: return False
+    return bool(parts.scheme=="https" and parts.hostname and parts.hostname.endswith(".supabase.co") and not parts.username and not parts.password and not parts.port and not parts.path and not parts.query and not parts.fragment and (key.startswith("sb_publishable_") or key.startswith("eyJ")))
+
+def site_origin(headers=None):
+    val=os.getenv("FOCUSSETU_ORIGIN") or ("https://focussetu.vercel.app" if os.getenv("VERCEL") else "http://"+(headers.get("Host","127.0.0.1:8000") if headers else "127.0.0.1:8000"))
+    return val.rstrip("/")
+
+def valid_origin(headers):
+    return headers.get("Origin")==site_origin(headers) and headers.get("Sec-Fetch-Site","same-origin") in ("same-origin","none")
+
+def request(path, payload=None, access=None):
+    if not configured(): raise AuthUnavailable("Sign-in service is not configured yet.")
+    url,key=settings()
+    headers={"apikey":key,"Accept":"application/json","Content-Type":"application/json"}
+    if access: headers["Authorization"]="Bearer "+access
+    elif key.startswith("eyJ"): headers["Authorization"]="Bearer "+key
+    req=urllib.request.Request(url+"/auth/v1/"+path,data=json.dumps(payload).encode() if payload is not None else None,headers=headers)
+    try:
+        with urllib.request.urlopen(req,timeout=10) as r:
+            body=r.read(100000)
+            return json.loads(body) if body else {}
+    except urllib.error.HTTPError as ex:
+        if ex.code in (400,401,403,422,429):raise AuthError("Unable to sign in or complete the request. Check your details, verify your email, or wait before trying again.") from None
+        raise AuthUnavailable("Sign-in service temporarily unavailable.") from None
+    except (ValueError,TimeoutError,urllib.error.URLError):
+        raise AuthUnavailable("Sign-in service temporarily unavailable.") from None
+
+def credentials(payload):
+    email=payload.get("email"); password=payload.get("password")
+    if not isinstance(email,str) or not 3<=len(email)<=254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",email):raise ValueError("Enter a valid email address.")
+    if not isinstance(password,str) or not 8<=len(password)<=128:raise ValueError("Password must be 8–128 characters.")
+    return {"email":email.strip(),"password":password}
+
+def digest(token):return hashlib.sha256(token.encode()).hexdigest()
+def user_token(uid):return digest("focussetu-account-v1:"+str(uuid.UUID(uid)))
+def public_id(uid):return digest("public:"+user_token(uid))[:24]
+
+def claims(token):
+    if not isinstance(token,str) or not 20<=len(token)<=3800 or token.count(".")!=2:raise AuthError("Sign in to continue.")
+    try:
+        segment=token.split(".")[1]
+        data=json.loads(base64.urlsafe_b64decode(segment+"="*(-len(segment)%4)))
+        exp=data["exp"];uid=str(uuid.UUID(data["sub"]))
+        if type(exp) not in (int,float) or exp<=time.time():raise ValueError()
+        return uid,exp
+    except (ValueError,KeyError,TypeError,UnicodeError,AttributeError):raise AuthError("Your session expired. Sign in again.") from None
+
+def verify(access, fresh=False):
+    uid,exp=claims(access);key=digest(access);now=time.time()
+    # Unverified JWT contents only used for expiry precheck; every cache entry
+    # originally came from an Auth-server-verified token.
+    if not fresh:
+        with LOCK:
+            cached=CACHE.get(key)
+            if cached and cached[1]>now and cached[0]==uid:
+                CACHE.move_to_end(key);return uid
+            CACHE.pop(key,None)
+    user=request("user",access=access)
+    if user.get("id")!=uid or not user.get("email_confirmed_at"):raise AuthError("Verify your email and sign in.")
+    with LOCK:
+        CACHE[key]=(uid,min(exp,now+CACHE_TTL));CACHE.move_to_end(key)
+        while len(CACHE)>MAX_CACHE:CACHE.popitem(last=False)
+    return uid
+
+def forget(access):
+    if access:
+        with LOCK:CACHE.pop(digest(access),None)
+
+def cookie_names():
+    prefix="__Host-" if os.getenv("VERCEL") or os.getenv("FOCUSSETU_ORIGIN","").startswith("https://") else ""
+    return prefix+"fs-access",prefix+"fs-refresh"
+
+def cookies(headers):
+    names=cookie_names()
+    try:
+        parsed=SimpleCookie();parsed.load(headers.get("Cookie",""))
+        return tuple(parsed[n].value if n in parsed else "" for n in names)
+    except (ValueError,TypeError):return "",""
+
+def cookie_headers(access="",refresh="",ttl=0):
+    result=[];secure="; Secure" if cookie_names()[0].startswith("__Host-") else ""
+    for name,value,age in zip(cookie_names(),(access,refresh),(ttl,2592000 if refresh else 0)):
+        if value and not re.fullmatch(r"[A-Za-z0-9_.~-]{1,3800}",value):raise AuthUnavailable("Invalid sign-in session.")
+        result.append(("Set-Cookie",f"{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max(0,int(age))}"+secure))
+    return result
+
+def session_result(data):
+    access=data.get("access_token");refresh=data.get("refresh_token")
+    if not access or not refresh:raise AuthError("Verify your email and then sign in.")
+    uid=verify(access,fresh=True);_,exp=claims(access)
+    return {"authenticated":True,"playerId":public_id(uid)},cookie_headers(access,refresh,min(3600,exp-time.time()))
+
+def action(payload,headers):
+    op=payload.get("action")
+    access,refresh=cookies(headers)
+    if op=="signin":
+        return session_result(request("token?grant_type=password",credentials(payload)))
+    if op=="signup":
+        # PKCE avoids access/refresh credentials in confirmation redirect.
+        # No automatic login after email confirmation; the player signs in.
+        import secrets
+        verifier=secrets.token_urlsafe(48)
+        challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+        data=request("signup?"+urlencode({"redirect_to":site_origin(headers)}),{**credentials(payload),"code_challenge":challenge,"code_challenge_method":"s256"})
+        if data.get("access_token"):return session_result(data)
+        return {"authenticated":False,"message":"If this address can register, check your email to confirm it, then sign in."},[]
+    if op=="refresh":
+        if not refresh:raise AuthError("Sign in to continue.")
+        forget(access)
+        return session_result(request("token?grant_type=refresh_token",{"refresh_token":refresh}))
+    if op=="signout":
+        # Prefer revocation on server, then evict local cache and clear browser cookies.
+        try:
+            if not access and refresh:
+                access=request("token?grant_type=refresh_token",{"refresh_token":refresh}).get("access_token","")
+            if access:request("logout?scope=local",{},access)
+        except (AuthError,AuthUnavailable):pass
+        finally:forget(access)
+        return {"authenticated":False},cookie_headers()
+    raise ValueError("Unknown sign-in action.")

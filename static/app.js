@@ -1,7 +1,7 @@
 "use strict";
 const $=id=>document.getElementById(id);
 let tasks=[], result=null, source="MANUAL"; let timer={seconds:0,startedAt:0,quest:""}, focusSeconds=0, player={};
-const STORE="focussetu.tasks.v1"; const GAME_STORE="focussetu.game.v1";
+let STORE="", GAME_STORE="", TAB_STORE="", activePlayer=""; let refreshPending=null, started=false;
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
 function status(id,message,error=false){$(id).textContent=message;$(id).classList.toggle("error",error)}
 function save(){try{localStorage.setItem(STORE,JSON.stringify({tasks,source}));}catch(_){}}
@@ -36,9 +36,23 @@ function renderTasks(){
  });
 }
 function addTask(){if(tasks.length>=30){status("status","Review or remove a task before adding more.",true);return}tasks.push({title:"",minutes:25,priority:"normal",due:"",note:"",done:false});source="EDITABLE TASKS";save();invalidate();renderTasks();$("taskList").lastElementChild?.querySelector("input")?.focus()}
+async function requestApi(path,data){
+ const headers={"Content-Type":"application/json"};
+ if(activePlayer)headers["X-FocusSetu-Player"]=activePlayer;
+ const res=await fetch(path,{method:data===undefined?"GET":"POST",headers,body:data===undefined?undefined:JSON.stringify(data),credentials:"same-origin",cache:"no-store"});
+ const out=await res.json();if(!res.ok){const err=new Error(out.error||"Request failed.");err.code=res.status;throw err}return out;
+}
+async function refreshSession(){
+ if(!refreshPending)refreshPending=requestApi("/api/auth",{action:"refresh"}).finally(()=>{refreshPending=null});
+ return refreshPending;
+}
 async function api(path,data){
- const res=await fetch(path,data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
- const out=await res.json();if(!res.ok)throw new Error(out.error||"Request failed.");return out;
+ try{return await requestApi(path,data)}catch(e){
+  if(e.code!==401||path==="/api/auth"||!activePlayer)throw e;
+  try{const renewed=await refreshSession();if(renewed.playerId!==activePlayer)throw new Error("Account changed");}
+  catch(_){location.reload();throw new Error("Sign in again to continue.")}
+  return requestApi(path,data);
+ }
 }
 async function loadDemo(){
  if(tasks.length && !window.confirm("Replace your current task list with the offline example?"))return;
@@ -99,7 +113,6 @@ function renderTimer(){
 function startTimer(){if(timer.startedAt)return;const quest=timer.quest||$("focusQuest").value;if(!quest)return;timer={quest,seconds:timer.seconds||0,startedAt:Date.now()};saveGame();renderTimer();}
 function pauseTimer(){if(!timer.startedAt)return;timer.seconds=FocusGame.timerSeconds(timer);timer.startedAt=0;saveGame();renderTimer();}
 function finishTimer(){if(!timer.quest)return;const seconds=FocusGame.timerSeconds(timer);focusSeconds+=seconds;timer={quest:"",seconds:0,startedAt:0};saveGame();renderTimerOptions();status("timerFeedback",seconds>=60?"FOCUS SESSION RECORDED · "+Math.floor(seconds/60)+" min":"Focus session recorded · "+seconds+" sec; leaderboard counts whole minutes.");}
-function generateToken(){const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);return [...bytes].map(x=>x.toString(16).padStart(2,"0")).join("");}
 function renderBoard(rows){const box=$("boardList");box.replaceChildren();if(!rows.length){box.append(el("div","No players have published stats yet.","empty"));return}
  const table=el("table",undefined,"score-table");const header=el("tr");["Rank","Nickname","Focus min","Goals","Level","XP"].forEach(x=>header.append(el("th",x)));table.append(header);
  rows.forEach((r,i)=>{const tr=el("tr");[i+1,r.nickname,r.minutes,r.goals,r.level,r.xp].forEach(v=>tr.append(el("td",v)));table.append(tr)});box.append(table);
@@ -112,26 +125,52 @@ async function board(action="list",postId=""){
   const p=FocusGame.progress(tasks);let result;
   if(action==="list")result=await api("/api/leaderboard");
   else {
-   if(action==="publish"||action==="post"){let nickname=$("nickname").value.trim();if(!nickname)throw new Error("Enter a nickname first.");if(!player.token)player.token=generateToken();player.nickname=nickname;saveGame();}
-   if(!player.token)throw new Error("This browser has no published entry to remove.");
-   result=await api("/api/leaderboard",{action,token:player.token,nickname:player.nickname,minutes:Math.floor(focusSeconds/60),goals:p.cleared,status:$("playerStatus").value,postId});
+   if(action==="publish"||action==="post"){let nickname=$("nickname").value.trim();if(!nickname)throw new Error("Enter a nickname first.");player.nickname=nickname;saveGame();}
+   result=await api("/api/leaderboard",{action,nickname:player.nickname,minutes:Math.floor(focusSeconds/60),goals:p.cleared,status:$("playerStatus").value,postId});
    player.publicId=result.playerId||player.publicId;if(action==="publish")player.published=true;if(action==="remove")player.published=false;saveGame();
   }
   renderBoard(result.players||[]);renderFeed(result.posts||[]);status("boardStatus",action==="publish"?"Your stats are published.":action==="remove"?"Your entry and posts were removed.":action==="post"?"Achievement posted.":action==="removePost"?"Post deleted.":"Live leaderboard · ranked by recorded minutes");
  }catch(e){$("boardList").replaceChildren(el("div","Shared leaderboard unavailable. Your own progress remains saved locally.","empty"));status("boardStatus",e.message,true);$("feedList").replaceChildren(el("div","No shared feed connection.","empty"))}
 }
 
-try{const stored=JSON.parse(localStorage.getItem(STORE)||"null");if(stored&&Array.isArray(stored.tasks)){tasks=stored.tasks.slice(0,30);source=stored.source||"SAVED TASKS";if(source==="OFFLINE SAMPLE")tasks.forEach(t=>t.demo=true)}}catch(_){}
-$("manual").onclick=addTask;$("addTask").onclick=addTask;$("demo").onclick=loadDemo;$("extract").onclick=extract;$("plan").onclick=plan;$("export").onclick=exportCalendar;["start","end","days","chunk"].forEach(id=>$(id).addEventListener("input",invalidate));
-readGame();$("nickname").value=player.nickname||""; $("focusQuest").onchange=renderTimer; $("timerStart").onclick=startTimer; $("timerPause").onclick=pauseTimer; $("timerFinish").onclick=finishTimer; $("publishStats").onclick=()=>board("publish"); $("removeStats").onclick=()=>board("remove"); $("refreshBoard").onclick=()=>board();$("refreshFeed").onclick=()=>board();$("publishPost").onclick=()=>board("post");$("shareAchievement").onclick=shareAchievement; renderTasks();setInterval(renderTimer,1000);board();checkAI();
-
 const zones=["tracker","timer","rank","social"];
 function selectZone(zone,focus=false){
  if(!zones.includes(zone))zone="tracker";
  for(const id of zones){const active=id===zone;$("tab-"+id).setAttribute("aria-selected",String(active));$("tab-"+id).setAttribute("tabindex",active?"0":"-1");$("panel-"+id).hidden=!active}
  $("socialProfile").hidden=!(zone==="rank"||zone==="social");
- try{localStorage.setItem("focussetu.tab.v1",zone)}catch(_){}
+ try{localStorage.setItem(TAB_STORE,zone)}catch(_){}
  if(focus)$("tab-"+zone).focus();
 }
 for(const id of zones){const tab=$("tab-"+id);tab.onclick=()=>selectZone(id);tab.addEventListener("keydown",e=>{let next=zones.indexOf(id);if(e.key==="ArrowRight")next=(next+1)%zones.length;else if(e.key==="ArrowLeft")next=(next+zones.length-1)%zones.length;else if(e.key==="Home")next=0;else if(e.key==="End")next=zones.length-1;else return;e.preventDefault();selectZone(zones[next],true)})}
-try{selectZone(localStorage.getItem("focussetu.tab.v1"))}catch(_){selectZone("tracker")}
+
+
+function enterArcade(uid){
+ if(started)return;started=true;activePlayer=uid;
+ STORE="focussetu.tasks.v2."+uid;GAME_STORE="focussetu.game.v2."+uid;TAB_STORE="focussetu.tab.v2."+uid;
+ try{const stored=JSON.parse(localStorage.getItem(STORE)||"null");if(stored&&Array.isArray(stored.tasks)){tasks=stored.tasks.slice(0,30);source=stored.source||"SAVED TASKS";if(source==="OFFLINE SAMPLE")tasks.forEach(t=>t.demo=true)}}catch(_){}
+$("manual").onclick=addTask;$("addTask").onclick=addTask;$("demo").onclick=loadDemo;$("extract").onclick=extract;$("plan").onclick=plan;$("export").onclick=exportCalendar;["start","end","days","chunk"].forEach(id=>$(id).addEventListener("input",invalidate));
+readGame();player.publicId=activePlayer;delete player.token;$("nickname").value=player.nickname||""; $("focusQuest").onchange=renderTimer; $("timerStart").onclick=startTimer; $("timerPause").onclick=pauseTimer; $("timerFinish").onclick=finishTimer; $("publishStats").onclick=()=>board("publish"); $("removeStats").onclick=()=>board("remove"); $("refreshBoard").onclick=()=>board();$("refreshFeed").onclick=()=>board();$("publishPost").onclick=()=>board("post");$("shareAchievement").onclick=shareAchievement; renderTasks();setInterval(renderTimer,1000);board();checkAI();
+
+
+ try{selectZone(localStorage.getItem(TAB_STORE))}catch(_){selectZone("tracker")}
+ $("loginGate").hidden=true;$("arcade").hidden=false;$("signout").hidden=false;
+}
+async function authenticate(action){
+ $("signin").disabled=true;$("signup").disabled=true;status("authStatus","Connecting to sign-in service…");
+ try{
+  const data=await requestApi("/api/auth",{action,email:$("authEmail").value,password:$("authPassword").value});
+  $("authPassword").value="";
+  if(data.authenticated)enterArcade(data.playerId);else status("authStatus",data.message||"Verify your email and sign in.");
+ }catch(e){status("authStatus",e.message,true)}finally{$("signin").disabled=false;$("signup").disabled=false}
+}
+async function boot(){
+ // Confirmation is completed by Supabase; do not read tokens or codes from the URL.
+ if(location.hash||location.search)history.replaceState(null,"",location.pathname||"/");
+ try{let out;try{out=await requestApi("/api/auth")}catch(e){if(e.code!==401)throw e;out=await refreshSession()}if(out.authenticated)enterArcade(out.playerId)}
+ catch(e){status("authStatus",e.code===401?"Sign in or create an account to play.":e.message,e.code!==401)}
+}
+$("authForm").onsubmit=e=>{e.preventDefault();authenticate("signin")};
+$("signup").onclick=()=>authenticate("signup");
+$("signout").onclick=async()=>{try{if(timer.startedAt)pauseTimer();await requestApi("/api/auth",{action:"signout"});location.reload()}catch(e){alert("Unable to sign out. Try again.")}};
+if(typeof document.addEventListener==="function")document.addEventListener("visibilitychange",async()=>{if(!document.hidden&&activePlayer){try{const out=await requestApi("/api/auth");if(out.playerId!==activePlayer)location.reload()}catch(e){if(e.code===401){try{const renewed=await refreshSession();if(renewed.playerId!==activePlayer)location.reload()}catch(_){location.reload()}}}}});
+boot();

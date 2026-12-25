@@ -5,6 +5,7 @@ from pathlib import Path
 import json, os, urllib.request, urllib.error
 from community import community
 import supabase_store
+import session_auth as auth, community_cache
 from rate_limit import reserve, QuotaExceeded
 from planner import IST, tasks_from, build_plan, demo_tasks, parse_due
 
@@ -72,30 +73,46 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Referrer-Policy","no-referrer")
         self.send_header("Content-Security-Policy","default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
         super().end_headers()
-    def json_response(self, data, status=200):
+    def json_response(self, data, status=200, headers=()):
         encoded = json.dumps(data, ensure_ascii=False).encode()
         self.send_response(status)
         self.send_header("Content-Type","application/json; charset=utf-8")
-        self.send_header("Cache-Control","no-store")
+        self.send_header("Cache-Control","private, no-store")
+        for name,value in headers:self.send_header(name,value)
         self.send_header("Content-Length",str(len(encoded)))
         self.end_headers()
         self.wfile.write(encoded)
+    def require_user(self,fresh=False):
+        return auth.verify(auth.cookies(self.headers)[0],fresh=fresh)
     def do_GET(self):
-        if self.path == "/api/leaderboard":
-            try: self.json_response(community())
-            except RuntimeError as ex: self.json_response({"error":str(ex)},503)
-        elif self.path == "/api/health":
-            self.json_response({"status":"ok","serverKeyConfigured":bool(os.environ.get("SARVAM_API_KEY")),"aiSchemaVersion":2,"database": "supabase" if supabase_store.configured() else "unconfigured-or-legacy"})
-        elif self.path == "/api/demo":
-            self.json_response({"tasks":tasks_from(demo_tasks()),"source":"sample-fixture","model":None})
-        elif self.path in ("/","/index.html","/styles.css","/game.js","/app.js","/icon.svg"):
-            super().do_GET()
-        else:
-            self.send_error(404)
+        path=self.path.split("?",1)[0]
+        try:
+            if path=="/api/auth":
+                uid=self.require_user(fresh=True)
+                self.json_response({"authenticated":True,"playerId":auth.public_id(uid)})
+            elif path=="/api/leaderboard":
+                self.require_user()
+                result=community_cache.read()
+                if result is None:
+                    result=community();community_cache.write(result)
+                self.json_response(result)
+            elif path=="/api/health":
+                self.json_response({"status":"ok","authConfigured":auth.configured(),"serverKeyConfigured":bool(os.environ.get("SARVAM_API_KEY")),"aiSchemaVersion":2,"database":"supabase" if supabase_store.configured() else "unconfigured-or-legacy"})
+            elif path=="/api/demo":
+                self.require_user()
+                self.json_response({"tasks":tasks_from(demo_tasks()),"source":"sample-fixture","model":None})
+            elif path in ("/","/index.html","/styles.css","/game.js","/app.js","/icon.svg"):
+                self.path=path;super().do_GET()
+            else:self.send_error(404)
+        except auth.AuthError as ex:self.json_response({"error":str(ex)},401)
+        except auth.AuthUnavailable as ex:self.json_response({"error":str(ex)},503)
+        except RuntimeError as ex:self.json_response({"error":str(ex)},503)
     def do_POST(self):
-        if self.path not in ("/api/extract", "/api/plan", "/api/leaderboard"):
+        if self.path not in ("/api/extract", "/api/plan", "/api/leaderboard", "/api/auth"):
             self.json_response({"error":"Not found."},404); return
         try:
+            if not auth.valid_origin(self.headers):
+                self.json_response({"error":"Cross-origin request denied."},403); return
             if self.headers.get_content_type() != "application/json":
                 self.json_response({"error":"Expected JSON."},415); return
             length = int(self.headers.get("Content-Length", "0"))
@@ -104,8 +121,15 @@ class Handler(SimpleHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length))
             if not isinstance(payload,dict):
                 raise ValueError("Expected a JSON object.")
+            if self.path == "/api/auth":
+                result,headers=auth.action(payload,self.headers);self.json_response(result,headers=headers);return
+            uid=self.require_user(fresh=True)
+            if self.headers.get("X-FocusSetu-Player")!=auth.public_id(uid):
+                self.json_response({"error":"Account changed. Reload and sign in again."},401);return
             if self.path == "/api/leaderboard":
-                self.json_response(community(payload))
+                # Ownership never comes from an untrusted browser identifier.
+                payload["token"]=auth.user_token(uid)
+                result=community(payload);community_cache.invalidate();self.json_response(result)
             elif self.path == "/api/extract":
                 raw = payload.get("text")
                 if not isinstance(raw,str) or not 1 <= len(raw.strip()) <= 3000:
@@ -119,6 +143,10 @@ class Handler(SimpleHTTPRequestHandler):
                 self.json_response(sarvam_extract(raw,configured_key))
             else:
                 self.json_response(build_plan(tasks_from(payload.get("tasks")),payload.get("settings")))
+        except auth.AuthError as ex:
+            self.json_response({"error":str(ex)},401)
+        except auth.AuthUnavailable as ex:
+            self.json_response({"error":str(ex)},503)
         except QuotaExceeded as ex:
             self.json_response({"error":str(ex)},429)
         except (ValueError, TypeError) as ex:
@@ -127,7 +155,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.json_response({"error":str(ex)},503 if self.path=="/api/leaderboard" else 502)
     def log_message(self, format, *args):
         # Standard HTTP method/path/status only; never log request body or key.
-        super().log_message(format,*args)
+        # Avoid query-string logging (including confirmation codes).
+        pass
 
 if __name__ == "__main__":
     host = os.environ.get("HOST", "127.0.0.1")

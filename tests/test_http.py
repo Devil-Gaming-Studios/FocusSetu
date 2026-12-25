@@ -6,6 +6,8 @@ import urllib.request, urllib.error
 from unittest.mock import patch, MagicMock
 from http.server import ThreadingHTTPServer
 from app import Handler, sarvam_extract
+import session_auth as auth
+USER="11111111-1111-4111-8111-111111111111"
 
 class HTTPTests(unittest.TestCase):
     @classmethod
@@ -17,10 +19,24 @@ class HTTPTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.server.shutdown();cls.server.server_close();cls.worker.join()
+    def setUp(self):
+        self.auth_patch=patch("app.Handler.require_user",return_value=USER);self.auth_patch.start();self.addCleanup(self.auth_patch.stop)
     def call(self,path,payload=None):
-        req = urllib.request.Request(self.base+path,data=json.dumps(payload).encode() if payload is not None else None,headers={"Content-Type":"application/json"})
+        req = urllib.request.Request(self.base+path,data=json.dumps(payload).encode() if payload is not None else None,headers={"Content-Type":"application/json","Origin":self.base,"X-FocusSetu-Player":auth.public_id(USER)})
         with urllib.request.urlopen(req) as response:
             return response.status, response.read()
+    def test_auth_gate_and_csrf(self):
+        with patch("app.Handler.require_user",side_effect=auth.AuthError("Sign in")):
+            for path,payload in (("/api/demo",None),("/api/leaderboard",None),("/api/plan",{}),("/api/extract",{"text":"Read"}),("/api/leaderboard",{"action":"remove"})):
+                with self.assertRaises(urllib.error.HTTPError) as e:self.call(path,payload)
+                self.assertEqual(e.exception.code,401)
+        req=urllib.request.Request(self.base+"/api/auth",data=b'{"action":"signin"}',headers={"Content-Type":"application/json","Origin":"https://untrusted.example"})
+        with self.assertRaises(urllib.error.HTTPError) as e:urllib.request.urlopen(req)
+        self.assertEqual(e.exception.code,403)
+    def test_community_ignores_browser_token(self):
+        with patch("app.community",return_value={"players":[],"posts":[]}) as mutate,patch("app.community_cache.invalidate"):
+            self.call("/api/leaderboard",{"action":"remove","token":"b"*64})
+            self.assertEqual(mutate.call_args.args[0]["token"],auth.user_token(USER))
     def test_demo_to_plan(self):
         status, body = self.call("/api/demo")
         demo = json.loads(body)
@@ -35,7 +51,8 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(status,200)
         self.assertIn(b"FocusSetu",body)
         self.assertNotIn(b"Indus API key",body)
-        self.assertNotIn(b'type="password"',body)
+        self.assertIn(b'id="authPassword" type="password"',body)
+        self.assertNotIn(b'id="key"',body)
         _, js=self.call("/app.js")
         self.assertNotIn(b"apiKey",js)
     def test_bad_request(self):
