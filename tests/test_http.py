@@ -48,7 +48,7 @@ class HTTPTests(unittest.TestCase):
         payload=json.loads(req.data)
         self.assertEqual(req.full_url,"https://api.sarvam.ai/v2/chat/completions")
         self.assertEqual(payload["model"],"sarvam-105b")
-        self.assertEqual(payload["response_format"]["type"],"json_object")
+        self.assertEqual(payload["response_format"]["type"],"json_schema")
         self.assertEqual(req.get_header("Api-subscription-key"),"fake-test-key")
         self.assertEqual(out["tasks"][0]["title"],"पढ़ाई")
     def test_shared_server_key_is_default(self):
