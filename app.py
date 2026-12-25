@@ -3,6 +3,7 @@ from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json, os, urllib.request, urllib.error
+from community import community
 from planner import IST, tasks_from, build_plan, demo_tasks
 
 STATIC = Path(__file__).parent / "static"
@@ -50,16 +51,19 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(encoded)
     def do_GET(self):
-        if self.path == "/api/health":
+        if self.path == "/api/leaderboard":
+            try: self.json_response(community())
+            except RuntimeError as ex: self.json_response({"error":str(ex)},503)
+        elif self.path == "/api/health":
             self.json_response({"status":"ok","serverKeyConfigured":bool(os.environ.get("SARVAM_API_KEY") and not os.environ.get("VERCEL"))})
         elif self.path == "/api/demo":
             self.json_response({"tasks":tasks_from(demo_tasks()),"source":"sample-fixture","model":None})
-        elif self.path in ("/","/index.html","/styles.css","/app.js","/icon.svg"):
+        elif self.path in ("/","/index.html","/styles.css","/game.js","/app.js","/icon.svg"):
             super().do_GET()
         else:
             self.send_error(404)
     def do_POST(self):
-        if self.path not in ("/api/extract", "/api/plan"):
+        if self.path not in ("/api/extract", "/api/plan", "/api/leaderboard"):
             self.json_response({"error":"Not found."},404); return
         try:
             if self.headers.get_content_type() != "application/json":
@@ -70,7 +74,9 @@ class Handler(SimpleHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length))
             if not isinstance(payload,dict):
                 raise ValueError("Expected a JSON object.")
-            if self.path == "/api/extract":
+            if self.path == "/api/leaderboard":
+                self.json_response(community(payload))
+            elif self.path == "/api/extract":
                 raw = payload.get("text")
                 if not isinstance(raw,str) or not 1 <= len(raw.strip()) <= 6000:
                     raise ValueError("Add a note between 1 and 6000 characters.")
@@ -83,7 +89,7 @@ class Handler(SimpleHTTPRequestHandler):
         except (ValueError, TypeError) as ex:
             self.json_response({"error":str(ex)},400)
         except RuntimeError as ex:
-            self.json_response({"error":str(ex)},502)
+            self.json_response({"error":str(ex)},503 if self.path=="/api/leaderboard" else 502)
     def log_message(self, format, *args):
         # Standard HTTP method/path/status only; never log request body or key.
         super().log_message(format,*args)

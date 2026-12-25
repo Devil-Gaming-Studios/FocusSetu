@@ -1,7 +1,7 @@
 "use strict";
 const $=id=>document.getElementById(id);
-let tasks=[], result=null, source="MANUAL";
-const STORE="focussetu.tasks.v1";
+let tasks=[], result=null, source="MANUAL"; let timer={seconds:0,startedAt:0,quest:""}, focusSeconds=0, player={};
+const STORE="focussetu.tasks.v1"; const GAME_STORE="focussetu.game.v1";
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
 function status(id,message,error=false){$(id).textContent=message;$(id).classList.toggle("error",error)}
 function save(){try{localStorage.setItem(STORE,JSON.stringify({tasks,source}));}catch(_){}}
@@ -9,18 +9,29 @@ function invalidate(){result=null;$("results").hidden=true}
 function field(label,type,value,listener,attrs={}){
  const row=el("label",label);const input=el("input");input.type=type;for(const [k,v] of Object.entries(attrs))input.setAttribute(k,v);input.value=value;input.addEventListener("input",()=>{listener(input.value);save();invalidate()});row.append(input);return row;
 }
+function renderProgress(){
+ const p=FocusGame.progress(tasks);
+ $("level").textContent="LVL "+String(p.level).padStart(2,"0");
+ $("xpTotal").textContent=p.xp+" XP";
+ $("xpBar").value=p.inLevel;
+ $("xpNext").textContent=p.toNext+" XP to level "+(p.level+1);
+ $("questCleared").textContent=p.cleared+" / "+p.total;
+ $("badgeEarned").textContent="★ "+p.badge;
+}
 function renderTasks(){
+ renderProgress();renderTimerOptions();
  const box=$("taskList");box.replaceChildren();$("source").textContent=source;
  if(!tasks.length){box.append(el("div","No tasks yet. Add one manually or try the sample.","empty"));return}
  tasks.forEach((t,i)=>{
   const card=el("div",undefined,"task"+(t.done?" done":""));
-  const title=field("Task","text",t.title,v=>t.title=v,{maxlength:160});title.className="title";card.append(title);
+  const flag=el("div",t.demo?(t.done?"✓ PRACTICE COMPLETE":"PRACTICE QUEST · NO XP"):(t.done?"✓ QUEST CLEARED":"QUEST "+String(i+1).padStart(2,"0")+" · +50 XP"),"quest-flag");card.append(flag);
+  const title=field("Task","text",t.title,v=>{t.title=v;renderTimerOptions()},{maxlength:160});title.className="title";card.append(title);
   card.append(field("Minutes","number",t.minutes,v=>t.minutes=Number(v),{min:5,max:1200}));
   card.append(field("Deadline (IST)","text",t.due,v=>t.due=v,{placeholder:"YYYY-MM-DDTHH:MM",maxlength:16}));
   const pr=el("label","Priority");const select=el("select");["high","normal","low"].forEach(p=>{const o=el("option",p);o.value=p;select.append(o)});select.value=t.priority;select.addEventListener("change",()=>{t.priority=select.value;save();invalidate()});pr.append(select);card.append(pr);
   const del=el("button","×","delete");del.setAttribute("aria-label","Remove "+(t.title||"task"));del.onclick=()=>{tasks.splice(i,1);save();invalidate();renderTasks()};card.append(del);
   if(t.note)card.append(el("p",t.note,"note"));
-  const done=el("label","Completed","done-toggle");const check=el("input");check.type="checkbox";check.checked=t.done;check.onchange=()=>{t.done=check.checked;save();invalidate();renderTasks()};done.prepend(check);card.append(done);
+  const done=el("label",t.demo?(t.done?"Practice complete · undo?":"Complete practice quest"):(t.done?"Quest complete · undo?":"Complete quest · +50 XP"),"done-toggle");const check=el("input");check.type="checkbox";check.checked=t.done;check.setAttribute("aria-label","Complete quest: "+(t.title||"Untitled"));check.onchange=()=>{const levelBefore=FocusGame.progress(tasks).level;t.done=check.checked;save();invalidate();renderTasks();const p=FocusGame.progress(tasks);$("gameFeedback").textContent=t.demo?(t.done?"PRACTICE CLEARED · no XP awarded":"Practice reopened"):t.done?(p.level>levelBefore?"LEVEL UP! ":"QUEST CLEARED! ")+"+50 XP · "+p.xp+" total XP":"Quest reopened · XP updated";$("taskList").children[i]?.querySelector(".done-toggle input")?.focus()};done.prepend(check);card.append(done);
   box.append(card);
  });
 }
@@ -32,7 +43,7 @@ async function api(path,data){
 async function loadDemo(){
  if(tasks.length && !window.confirm("Replace your current task list with the offline example?"))return;
  $("demo").disabled=true;status("status","Loading sample...");
- try{const out=await api("/api/demo");tasks=out.tasks;source="OFFLINE SAMPLE";save();invalidate();renderTasks();$("notes").value="Sample: kal DSA graph practice (45 min), submit mini-project proposal, call teammate, review Java notes.";status("status","Loaded a sample fixture. No AI call was made. Review then build a plan.");$("taskList").scrollIntoView({behavior:"smooth",block:"nearest"})}catch(e){status("status",e.message,true)}finally{$("demo").disabled=false}
+ try{const out=await api("/api/demo");tasks=out.tasks.map(t=>({...t,demo:true}));source="OFFLINE SAMPLE";save();invalidate();renderTasks();$("notes").value="Sample: kal DSA graph practice (45 min), submit mini-project proposal, call teammate, review Java notes.";status("status","Loaded a sample fixture. No AI call was made. Review then build a plan.");$("taskList").scrollIntoView({behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"nearest"})}catch(e){status("status",e.message,true)}finally{$("demo").disabled=false}
 }
 async function extract(){
  $("extract").disabled=true;status("status","Sarvam 105B is structuring your notes…");
@@ -47,7 +58,7 @@ function showPlan(r){
  const blocks=$("blocks");blocks.replaceChildren();let prev="";
  r.blocks.forEach(b=>{const day=b.start.slice(0,10);if(day!==prev){const local=new Date(day+"T12:00:00+05:30");blocks.append(el("h3",new Intl.DateTimeFormat("en-IN",{weekday:"long",day:"numeric",month:"short",timeZone:"Asia/Kolkata"}).format(local),"day-title"));prev=day}const row=el("div",undefined,"block "+b.priority);row.append(el("time",formatTime(b.start)+" – "+formatTime(b.end)),el("strong",b.title),el("small",b.minutes+" min"));blocks.append(row)});
  if(!r.blocks.length)blocks.append(el("div","No feasible focus blocks yet. Adjust your tasks or available hours.","empty"));
- $("export").disabled=!r.blocks.length;$("results").scrollIntoView({behavior:"smooth",block:"start"});
+ $("export").disabled=!r.blocks.length;$("results").scrollIntoView({behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"start"});
 }
 async function plan(){
  $("plan").disabled=true;status("planStatus","Building your focus timeline…");
@@ -62,6 +73,53 @@ function exportCalendar(){
  lines.push("END:VCALENDAR");const url=URL.createObjectURL(new Blob([lines.join("\r\n")+"\r\n"],{type:"text/calendar;charset=utf-8"}));
  const a=el("a");a.href=url;a.download="focussetu-plan.ics";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
-try{const stored=JSON.parse(localStorage.getItem(STORE)||"null");if(stored&&Array.isArray(stored.tasks)){tasks=stored.tasks.slice(0,30);source=stored.source||"SAVED TASKS"}}catch(_){}
+
+function saveGame(){try{localStorage.setItem(GAME_STORE,JSON.stringify({timer,focusSeconds,player}));}catch(_){}}
+function readGame(){try{const data=JSON.parse(localStorage.getItem(GAME_STORE)||"null");if(data){timer=data.timer||timer;focusSeconds=Math.max(0,Math.floor(Number(data.focusSeconds)||0));player=data.player||{};}}catch(_){}}
+function renderTimerOptions(){
+ const select=$("focusQuest"),previous=select.value;select.replaceChildren();
+ const defaultOption=el("option","Choose a quest or add one first");defaultOption.value="";select.append(defaultOption);
+ tasks.filter(t=>!t.demo&&!t.done&&t.title.trim()).forEach((t,i)=>{const o=el("option",t.title);o.value=t.title;select.append(o)});
+ if([...select.options].some(o=>o.value===previous))select.value=previous;
+ if(timer.quest&&![...select.options].some(o=>o.value===timer.quest)){const o=el("option",timer.quest+" (session)");o.value=timer.quest;select.append(o);}
+ if(timer.quest)select.value=timer.quest;
+ renderTimer();
+}
+function renderTimer(){
+ const seconds=FocusGame.timerSeconds(timer), mins=Math.floor(seconds/60), sec=seconds%60;
+ $("focusClock").textContent=String(mins).padStart(2,"0")+":"+String(sec).padStart(2,"0");
+ $("focusState").textContent=timer.startedAt?"FOCUSING":timer.quest?"PAUSED":"READY TO PLAY";
+ $("focusQuest").disabled=!!timer.quest;
+ $("timerStart").disabled=!!timer.startedAt||(!$("focusQuest").value&&!timer.quest);
+ $("timerStart").textContent=timer.quest?"▶ Resume focus":"▶ Start focus";
+ $("timerPause").disabled=!timer.startedAt;$("timerFinish").disabled=!timer.quest;
+ $("focusTotal").textContent=Math.floor(focusSeconds/60)+"m";
+}
+function startTimer(){if(timer.startedAt)return;const quest=timer.quest||$("focusQuest").value;if(!quest)return;timer={quest,seconds:timer.seconds||0,startedAt:Date.now()};saveGame();renderTimer();}
+function pauseTimer(){if(!timer.startedAt)return;timer.seconds=FocusGame.timerSeconds(timer);timer.startedAt=0;saveGame();renderTimer();}
+function finishTimer(){if(!timer.quest)return;const seconds=FocusGame.timerSeconds(timer);focusSeconds+=seconds;timer={quest:"",seconds:0,startedAt:0};saveGame();renderTimerOptions();status("timerFeedback",seconds>=60?"FOCUS SESSION RECORDED · "+Math.floor(seconds/60)+" min":"Focus session recorded · "+seconds+" sec; leaderboard counts whole minutes.");}
+function generateToken(){const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);return [...bytes].map(x=>x.toString(16).padStart(2,"0")).join("");}
+function renderBoard(rows){const box=$("boardList");box.replaceChildren();if(!rows.length){box.append(el("div","No players have published stats yet.","empty"));return}
+ const table=el("table",undefined,"score-table");const header=el("tr");["Rank","Nickname","Focus min","Goals","Level","XP"].forEach(x=>header.append(el("th",x)));table.append(header);
+ rows.forEach((r,i)=>{const tr=el("tr");[i+1,r.nickname,r.minutes,r.goals,r.level,r.xp].forEach(v=>tr.append(el("td",v)));table.append(tr)});box.append(table);
+}
+function renderFeed(posts){const box=$("feedList");box.replaceChildren();if(!posts.length){box.append(el("div","No community achievements posted yet.","empty"));return}posts.forEach(p=>{const card=el("article",undefined,"feed-post");card.append(el("strong",p.nickname+" · LVL "+p.level),el("p",p.status||"Achievement unlocked!"),el("small",p.goals+" goals · "+p.minutes+" min focus · "+p.xp+" XP"));if(p.playerId===player.publicId){const b=el("button","Delete my post");b.onclick=()=>board("removePost",p.postId);card.append(b)}box.append(card)});}
+async function shareAchievement(){const p=FocusGame.progress(tasks),text="FocusSetu Arcade: Level "+p.level+" | "+p.cleared+" quests cleared | "+Math.floor(focusSeconds/60)+" recorded focus minutes";try{if(navigator.share){await navigator.share({title:"FocusSetu achievement",text,url:location.origin})}else{await navigator.clipboard.writeText(text+" "+location.origin);status("boardStatus","Achievement text copied.")}}catch(e){if(e.name!=="AbortError")status("boardStatus","Sharing unavailable on this device.",true)}}
+async function board(action="list",postId=""){
+ try{
+  status("boardStatus",action==="list"?"Loading shared leaderboard…":"Saving leaderboard choice…");
+  const p=FocusGame.progress(tasks);let result;
+  if(action==="list")result=await api("/api/leaderboard");
+  else {
+   if(action==="publish"||action==="post"){let nickname=$("nickname").value.trim();if(!nickname)throw new Error("Enter a nickname first.");if(!player.token)player.token=generateToken();player.nickname=nickname;saveGame();}
+   if(!player.token)throw new Error("This browser has no published entry to remove.");
+   result=await api("/api/leaderboard",{action,token:player.token,nickname:player.nickname,minutes:Math.floor(focusSeconds/60),goals:p.cleared,status:$("playerStatus").value,postId});
+   player.publicId=result.playerId||player.publicId;if(action==="publish")player.published=true;if(action==="remove")player.published=false;saveGame();
+  }
+  renderBoard(result.players||[]);renderFeed(result.posts||[]);status("boardStatus",action==="publish"?"Your stats are published.":action==="remove"?"Your entry and posts were removed.":action==="post"?"Achievement posted.":action==="removePost"?"Post deleted.":"Live leaderboard · ranked by recorded minutes");
+ }catch(e){$("boardList").replaceChildren(el("div","Shared leaderboard unavailable. Your own progress remains saved locally.","empty"));status("boardStatus",e.message,true);$("feedList").replaceChildren(el("div","No shared feed connection.","empty"))}
+}
+
+try{const stored=JSON.parse(localStorage.getItem(STORE)||"null");if(stored&&Array.isArray(stored.tasks)){tasks=stored.tasks.slice(0,30);source=stored.source||"SAVED TASKS";if(source==="OFFLINE SAMPLE")tasks.forEach(t=>t.demo=true)}}catch(_){}
 $("manual").onclick=addTask;$("addTask").onclick=addTask;$("demo").onclick=loadDemo;$("extract").onclick=extract;$("plan").onclick=plan;$("export").onclick=exportCalendar;["start","end","days","chunk"].forEach(id=>$(id).addEventListener("input",invalidate));
-renderTasks();
+readGame();$("nickname").value=player.nickname||""; $("focusQuest").onchange=renderTimer; $("timerStart").onclick=startTimer; $("timerPause").onclick=pauseTimer; $("timerFinish").onclick=finishTimer; $("publishStats").onclick=()=>board("publish"); $("removeStats").onclick=()=>board("remove"); $("refreshBoard").onclick=()=>board();$("publishPost").onclick=()=>board("post");$("shareAchievement").onclick=shareAchievement; renderTasks();setInterval(renderTimer,1000);board();
