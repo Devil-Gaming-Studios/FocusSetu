@@ -56,3 +56,37 @@ class CacheTests(unittest.TestCase):
     def test_unavailable_cache_falls_back(self):
         with patch("supabase_store.configured",return_value=True):
             self.assertIsNone(read(MagicMock(side_effect=RuntimeError("offline"))))
+
+class ConfirmationOAuthTests(unittest.TestCase):
+    def setUp(self):auth.RESEND.clear()
+    def test_resend_throttle(self):
+        with patch("session_auth.request",return_value={}) as req:
+            payload={"action":"resend","email":"qa@example.com"}
+            out,_=auth.action(payload,{"Host":"localhost:8000"})
+            self.assertFalse(out["authenticated"])
+            self.assertEqual(req.call_args.args[1],{"email":"qa@example.com","type":"signup"})
+            with self.assertRaisesRegex(auth.AuthError,"60 seconds"):auth.action(payload,{"Host":"localhost:8000"})
+            self.assertEqual(req.call_count,1)
+    def test_otp_gated(self):
+        payload={"action":"verify","email":"qa@example.com","code":"123456"}
+        with patch("session_auth.otp_enabled",return_value=False),patch("session_auth.request") as req:
+            with self.assertRaises(auth.AuthError):auth.action(payload,{})
+            req.assert_not_called()
+        with patch("session_auth.otp_enabled",return_value=True),patch("session_auth.request",return_value={}) as req,patch("session_auth.session_result",return_value=({"authenticated":True},[])):
+            auth.action(payload,{})
+            req.assert_called_once_with("verify",{"email":"qa@example.com","token":"123456","type":"email"})
+    def test_oauth_pkce_cookie_and_exchange(self):
+        from urllib.parse import urlsplit,parse_qs
+        with patch.dict(os.environ,{"VERCEL":"1","FOCUSSETU_GITHUB_OAUTH":"1","SUPABASE_URL":"https://example.supabase.co","SUPABASE_PUBLISHABLE_KEY":"sb_publishable_test"}):
+            data,headers=auth.oauth_start({})
+            query=parse_qs(urlsplit(data["redirect"]).query)
+            self.assertEqual(query["redirect_to"],["https://focussetu.vercel.app/api/oauth-callback"])
+            self.assertEqual(query["scopes"],["read:user user:email"])
+            cookie=headers[0][1];self.assertIn("HttpOnly",cookie);self.assertIn("Secure",cookie)
+            encoded=cookie.split(";")[0];verifier=encoded.split("=",1)[1]
+            self.assertNotIn(verifier,data["redirect"])
+            with patch("session_auth.request",return_value={}) as req,patch("session_auth.session_result",return_value=({"authenticated":True},[])):
+                out=auth.oauth_callback("abcde12345678",{"Cookie":encoded})
+                req.assert_called_once_with("token?grant_type=pkce",{"auth_code":"abcde12345678","code_verifier":verifier})
+                self.assertIn("Max-Age=0",out[-1][1])
+                with self.assertRaises(auth.AuthError):auth.oauth_callback("abcde12345678",{})

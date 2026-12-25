@@ -6,6 +6,7 @@ import json, os, urllib.request, urllib.error
 from community import community
 import supabase_store
 import session_auth as auth, community_cache
+from urllib.parse import parse_qs,urlsplit
 from rate_limit import reserve, QuotaExceeded
 from planner import IST, tasks_from, build_plan, demo_tasks, parse_due
 
@@ -86,6 +87,16 @@ class Handler(SimpleHTTPRequestHandler):
         return auth.verify(auth.cookies(self.headers)[0],fresh=fresh)
     def do_GET(self):
         path=self.path.split("?",1)[0]
+        if path=="/api/oauth-callback":
+            try:
+                query=parse_qs(urlsplit(self.path).query)
+                headers=auth.oauth_callback(query.get("code",[""])[0],self.headers)
+                target="/?oauth=ok"
+            except (auth.AuthError,auth.AuthUnavailable,ValueError):
+                target="/?error=oauth_failed";headers=[auth.oauth_cookie()]
+            self.send_response(303);self.send_header("Location",target);self.send_header("Cache-Control","private, no-store")
+            for name,value in headers:self.send_header(name,value)
+            self.end_headers();return
         try:
             if path=="/api/auth":
                 uid=self.require_user(fresh=True)
@@ -97,7 +108,7 @@ class Handler(SimpleHTTPRequestHandler):
                     result=community();community_cache.write(result)
                 self.json_response(result)
             elif path=="/api/health":
-                self.json_response({"status":"ok","authConfigured":auth.configured(),"serverKeyConfigured":bool(os.environ.get("SARVAM_API_KEY")),"aiSchemaVersion":2,"database":"supabase" if supabase_store.configured() else "unconfigured-or-legacy"})
+                self.json_response({"status":"ok","authConfigured":auth.configured(),"otpConfirmation":auth.otp_enabled(),"githubOAuth":auth.github_enabled(),"serverKeyConfigured":bool(os.environ.get("SARVAM_API_KEY")),"aiSchemaVersion":2,"database":"supabase" if supabase_store.configured() else "unconfigured-or-legacy"})
             elif path=="/api/demo":
                 self.require_user()
                 self.json_response({"tasks":tasks_from(demo_tasks()),"source":"sample-fixture","model":None})

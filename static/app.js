@@ -1,7 +1,7 @@
 "use strict";
 const $=id=>document.getElementById(id);
 let tasks=[], result=null, source="MANUAL"; let timer={seconds:0,startedAt:0,quest:""}, focusSeconds=0, player={};
-let STORE="", GAME_STORE="", TAB_STORE="", activePlayer=""; let refreshPending=null, started=false;
+let STORE="", GAME_STORE="", TAB_STORE="", activePlayer=""; let refreshPending=null, started=false;let resendUntil=0;
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
 function status(id,message,error=false){$(id).textContent=message;$(id).classList.toggle("error",error)}
 function save(){try{localStorage.setItem(STORE,JSON.stringify({tasks,source}));}catch(_){}}
@@ -156,21 +156,31 @@ readGame();player.publicId=activePlayer;delete player.token;$("nickname").value=
  $("loginGate").hidden=true;$("arcade").hidden=false;$("signout").hidden=false;
 }
 async function authenticate(action){
- $("signin").disabled=true;$("signup").disabled=true;status("authStatus","Connecting to sign-in service…");
+ if(action==="resend"&&Date.now()<resendUntil){status("authStatus","Wait 60 seconds before requesting another email.",true);return}
+ for(const id of ["signin","signup","verifyCode","resendCode"])$(id).disabled=true;status("authStatus","Connecting to sign-in service…");
  try{
-  const data=await requestApi("/api/auth",{action,email:$("authEmail").value,password:$("authPassword").value});
-  $("authPassword").value="";
+  const payload={action,email:$("authEmail").value};if(action==="signup"||action==="signin")payload.password=$("authPassword").value;if(action==="verify")payload.code=$("authCode").value;
+  if(action==="resend"||action==="signup")resendUntil=Date.now()+60000;
+  const data=await requestApi("/api/auth",payload);
+   $("authPassword").value="";$("authCode").value="";
   if(data.authenticated)enterArcade(data.playerId);else status("authStatus",data.message||"Verify your email and sign in.");
- }catch(e){status("authStatus",e.message,true)}finally{$("signin").disabled=false;$("signup").disabled=false}
+ }catch(e){status("authStatus",e.message,true)}finally{for(const id of ["signin","signup","verifyCode","resendCode"])$(id).disabled=false; if(Date.now()<resendUntil){$("resendCode").disabled=true;setTimeout(()=>{$("resendCode").disabled=false},Math.max(0,resendUntil-Date.now()))}}
 }
 async function boot(){
- // Confirmation is completed by Supabase; do not read tokens or codes from the URL.
- if(location.hash||location.search)history.replaceState(null,"",location.pathname||"/");
+ // Read only whether the provider returned an error or confirmation redirect; discard all query/fragment values.
+ const redirect=!!(location.hash||location.search);
+ const oauthFailed=/(?:[?&])error=oauth_failed(?:&|$)/.test(location.search||"");
+ const failed=/(?:[?#&])error(?:_code|_description)?=/.test((location.search||"")+(location.hash||""));
+ if(redirect)history.replaceState(null,"",location.pathname||"/");
+ try{const health=await requestApi("/api/health");if(health.githubOAuth===true)$("githubLogin").hidden=false;if(health.otpConfirmation===true){$("otpFields").hidden=false;$("confirmationHint").textContent="Enter the verification code from your latest email, then verify."}}catch(_){}
  try{let out;try{out=await requestApi("/api/auth")}catch(e){if(e.code!==401)throw e;out=await refreshSession()}if(out.authenticated)enterArcade(out.playerId)}
- catch(e){status("authStatus",e.code===401?"Sign in or create an account to play.":e.message,e.code!==401)}
+ catch(e){status("authStatus",e.code===401?(oauthFailed?"GitHub sign-in failed or expired. Try again.":failed?"Confirmation link invalid or expired. Enter your email and request a new message when the provider rate limit allows.":redirect?"If your email was confirmed, sign in now.":"Sign in or create an account to play."):e.message,e.code!==401)}
 }
 $("authForm").onsubmit=e=>{e.preventDefault();authenticate("signin")};
 $("signup").onclick=()=>authenticate("signup");
+$("githubLogin").onclick=async()=>{try{const data=await requestApi("/api/auth",{action:"github"});location.assign(data.redirect)}catch(e){status("authStatus",e.message,true)}};
+$("verifyCode").onclick=()=>authenticate("verify");
+$("resendCode").onclick=()=>authenticate("resend");
 $("signout").onclick=async()=>{try{if(timer.startedAt)pauseTimer();await requestApi("/api/auth",{action:"signout"});location.reload()}catch(e){alert("Unable to sign out. Try again.")}};
 if(typeof document.addEventListener==="function")document.addEventListener("visibilitychange",async()=>{if(!document.hidden&&activePlayer){try{const out=await requestApi("/api/auth");if(out.playerId!==activePlayer)location.reload()}catch(e){if(e.code===401){try{const renewed=await refreshSession();if(renewed.playerId!==activePlayer)location.reload()}catch(_){location.reload()}}}}});
 boot();

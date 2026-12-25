@@ -10,11 +10,17 @@ CACHE=OrderedDict()
 LOCK=threading.Lock()
 MAX_CACHE=256
 CACHE_TTL=20
+RESEND=OrderedDict()
+RESEND_TTL=60
 
 def settings():
     url=os.getenv("SUPABASE_URL","").strip().rstrip("/")
     key=(os.getenv("SUPABASE_PUBLISHABLE_KEY") or os.getenv("SUPABASE_ANON_KEY") or "").strip()
     return url,key
+
+def github_enabled():return os.getenv("FOCUSSETU_GITHUB_OAUTH","")=="1"
+
+def otp_enabled():return os.getenv("FOCUSSETU_OTP_CONFIRMATION","")=="1"
 
 def configured():
     url,key=settings()
@@ -41,16 +47,32 @@ def request(path, payload=None, access=None):
             body=r.read(100000)
             return json.loads(body) if body else {}
     except urllib.error.HTTPError as ex:
-        if ex.code in (400,401,403,422,429):raise AuthError("Unable to sign in or complete the request. Check your details, verify your email, or wait before trying again.") from None
+        try: code=json.loads(ex.read(4096)).get("error_code","")
+        except (ValueError,TypeError):code=""
+        if code=="email_not_confirmed":raise AuthError("Email not confirmed. Open the confirmation instructions from your latest email, or request a new message.") from None
+        if ex.code==429 or code in ("over_email_send_rate_limit","over_request_rate_limit"):raise AuthError("Email or request limit reached. Wait before trying again; repeated requests may extend the wait.") from None
+        if path.startswith("verify") and ex.code in (400,401,403,422):raise AuthError("Verification code is invalid or expired. Check the latest email, or request a new code.") from None
+        if ex.code in (400,401,403,422):raise AuthError("Unable to sign in or complete the request. Check your details and verify your email.") from None
         raise AuthUnavailable("Sign-in service temporarily unavailable.") from None
     except (ValueError,TimeoutError,urllib.error.URLError):
         raise AuthUnavailable("Sign-in service temporarily unavailable.") from None
 
-def credentials(payload):
-    email=payload.get("email"); password=payload.get("password")
+def email_address(payload):
+    email=payload.get("email")
     if not isinstance(email,str) or not 3<=len(email)<=254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",email):raise ValueError("Enter a valid email address.")
+    return email.strip().lower()
+
+def credentials(payload):
+    email=email_address(payload);password=payload.get("password")
     if not isinstance(password,str) or not 8<=len(password)<=128:raise ValueError("Password must be 8–128 characters.")
-    return {"email":email.strip(),"password":password}
+    return {"email":email,"password":password}
+
+def throttle_email(email):
+    key=digest(email);now=time.monotonic()
+    with LOCK:
+        if RESEND.get(key,0)>now:raise AuthError("Please wait at least 60 seconds before requesting another email.")
+        RESEND[key]=now+RESEND_TTL;RESEND.move_to_end(key)
+        while len(RESEND)>MAX_CACHE:RESEND.popitem(last=False)
 
 def digest(token):return hashlib.sha256(token.encode()).hexdigest()
 def user_token(uid):return digest("focussetu-account-v1:"+str(uuid.UUID(uid)))
@@ -111,9 +133,34 @@ def session_result(data):
     uid=verify(access,fresh=True);_,exp=claims(access)
     return {"authenticated":True,"playerId":public_id(uid)},cookie_headers(access,refresh,min(3600,exp-time.time()))
 
+def oauth_cookie(value="",age=0):
+    secure="; Secure" if cookie_names()[0].startswith("__Host-") else ""
+    name=("__Host-" if secure else "")+"fs-pkce"
+    return ("Set-Cookie",f"{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={age}"+secure)
+
+def oauth_start(headers):
+    if not github_enabled() or not configured():raise AuthUnavailable("GitHub login is not configured.")
+    import secrets
+    verifier=secrets.token_urlsafe(48)
+    challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    url,_=settings()
+    query=urlencode({"provider":"github","redirect_to":site_origin(headers)+"/api/oauth-callback","code_challenge":challenge,"code_challenge_method":"s256","scopes":"read:user user:email"})
+    return {"redirect":url+"/auth/v1/authorize?"+query},[oauth_cookie(verifier,600)]
+
+def oauth_callback(code,headers):
+    if not github_enabled() or not re.fullmatch(r"[A-Za-z0-9_-]{10,200}",code or ""):raise AuthError("Invalid login callback.")
+    name=("__Host-" if cookie_names()[0].startswith("__Host-") else "")+"fs-pkce"
+    try:
+        jar=SimpleCookie();jar.load(headers.get("Cookie",""));verifier=jar[name].value
+    except (KeyError,ValueError):raise AuthError("GitHub login session expired. Try again.") from None
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43,128}",verifier):raise AuthError("Invalid login verifier.")
+    _,out=session_result(request("token?grant_type=pkce",{"auth_code":code,"code_verifier":verifier}))
+    return out+[oauth_cookie()]
+
 def action(payload,headers):
     op=payload.get("action")
     access,refresh=cookies(headers)
+    if op=="github":return oauth_start(headers)
     if op=="signin":
         return session_result(request("token?grant_type=password",credentials(payload)))
     if op=="signup":
@@ -122,9 +169,19 @@ def action(payload,headers):
         import secrets
         verifier=secrets.token_urlsafe(48)
         challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-        data=request("signup?"+urlencode({"redirect_to":site_origin(headers)}),{**credentials(payload),"code_challenge":challenge,"code_challenge_method":"s256"})
+        fields=credentials(payload);throttle_email(fields["email"])
+        data=request("signup?"+urlencode({"redirect_to":site_origin(headers)}),{**fields,"code_challenge":challenge,"code_challenge_method":"s256"})
         if data.get("access_token"):return session_result(data)
-        return {"authenticated":False,"message":"If this address can register, check your email to confirm it, then sign in."},[]
+        return {"authenticated":False,"message":"If this address can register, check your latest email and follow the confirmation instructions."},[]
+    if op=="verify":
+        if not otp_enabled():raise AuthError("Code verification is unavailable. Use the confirmation link from your latest email.")
+        email=email_address(payload);token=payload.get("code")
+        if not isinstance(token,str) or not re.fullmatch(r"[0-9]{6,8}",token):raise ValueError("Enter the 6–8 digit verification code.")
+        return session_result(request("verify",{"email":email,"token":token,"type":"email"}))
+    if op=="resend":
+        email=email_address(payload);throttle_email(email)
+        request("resend?"+urlencode({"redirect_to":site_origin(headers)}),{"email":email,"type":"signup"})
+        return {"authenticated":False,"message":"If this account needs confirmation, a new message was requested. Check your latest email."},[]
     if op=="refresh":
         if not refresh:raise AuthError("Sign in to continue.")
         forget(access)
