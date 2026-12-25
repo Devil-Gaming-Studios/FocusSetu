@@ -110,14 +110,12 @@ class Handler(SimpleHTTPRequestHandler):
                 if not isinstance(raw,str) or not 1 <= len(raw.strip()) <= 3000:
                     raise ValueError("Add a note between 1 and 3000 characters.")
                 configured_key = os.environ.get("SARVAM_API_KEY","").strip()
-                key = configured_key or payload.get("apiKey")
-                if not isinstance(key,str) or not 1 <= len(key.strip()) <= 300:
-                    raise ValueError("Enter your Sarvam Indus API key, or use sample/manual mode.")
-                if configured_key:
-                    # Vercel overwrites forwarded IP headers; trust only there.
-                    ip = self.headers.get("x-vercel-forwarded-for") if os.getenv("VERCEL") else self.client_address[0]
-                    reserve(ip or "unknown", configured_key)
-                self.json_response(sarvam_extract(raw,key.strip()))
+                if not configured_key:
+                    self.json_response({"error":"Shared AI is unavailable. Use manual quests or tutorial mode."},503); return
+                # Vercel overwrites forwarded IP headers; trust only there.
+                ip = self.headers.get("x-vercel-forwarded-for") if os.getenv("VERCEL") else self.client_address[0]
+                reserve(ip or "unknown", configured_key)
+                self.json_response(sarvam_extract(raw,configured_key))
             else:
                 self.json_response(build_plan(tasks_from(payload.get("tasks")),payload.get("settings")))
         except QuotaExceeded as ex:

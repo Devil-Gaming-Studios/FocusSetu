@@ -17,7 +17,7 @@ python app.py
 # Open http://127.0.0.1:8000
 ```
 
-Click **Play tutorial (offline)** to explore the plan without credentials, or extract quests from your notes directly when shared server AI is configured; otherwise use a private fallback key from [Indus](https://indus.sarvam.ai/). The offline fixture is not a live AI response.
+Click **Play tutorial (offline)** to explore the plan without credentials, or extract quests from your notes directly when shared server AI is configured; otherwise use manual quests or the tutorial. The offline fixture is not a live AI response.
 
 To enable shared server AI, set `SARVAM_API_KEY` in your process environment (don't commit secrets). Shells do not automatically load .env.example.
 
@@ -34,7 +34,7 @@ Students and working people frequently express obligations as messy notes or mes
 
 ## Architecture
 
-- **Capture**: user enters notes; the server supplies its private configured key, or an optional private visitor key is used only if shared AI is unconfigured. Python makes an HTTPS POST to `https://api.sarvam.ai/v2/chat/completions`, using `sarvam-105b`, the `api-subscription-key` header, reasoning disabled and strict JSON-schema output. Results are validated for size, task estimates, priority, and ISO-format deadlines.
+- **Capture**: user enters notes; the server supplies its private configured key, and no visitor key is accepted. Python makes an HTTPS POST to `https://api.sarvam.ai/v2/chat/completions`, using `sarvam-105b`, the `api-subscription-key` header, reasoning disabled and strict JSON-schema output. Results are validated for size, task estimates, priority, and ISO-format deadlines.
 - **Review**: the browser renders text using DOM text values (not injected HTML), lets the user edit, complete, delete or add tasks, and stores only the reviewable tasks in localStorage.
 - **Plan**: earliest deadline first with priority tie-breaks. Each task can be split into focus blocks, with a five-minute gap between sessions. The planner starts at the current time within the daily window, never plans after an explicit deadline, and reports overdue and unallocated minutes instead of promising impossible work. Date-only due dates are interpreted as 23:59 IST. All times are IST.
 - **Act**: downloads standards-inspired ICS events with UTC timestamps; import is manual. No implicit calendar or email access.
@@ -54,7 +54,7 @@ The sample workflow runs offline. Live production smoke test passed: a request c
 
 ## Privacy and limitations
 
-Notes are sent to Sarvam only when you click Extract; do not paste sensitive content. The server credential stays in encrypted server-only configuration; optional visitor fallback keys are sent to the same-origin backend only for that extraction and never stored by this app. Use localhost or HTTPS if deployed. Shared server key use is bounded by the rate limiter; keep it in the server-only environment and monitor provider credits. Local task records can be removed individually or by clearing site data. The schedule assumes a single repeating daily window in IST; it does not sync external calendars, check existing commitments or perform tasks for you. AI interpretations and estimated effort are suggestions.
+Notes are sent to Sarvam only when you click Extract; do not paste sensitive content. The server credential stays in encrypted server-only configuration; no visitor key is accepted. Use localhost or HTTPS if deployed. Shared server key use is bounded by the rate limiter; keep it in the server-only environment and monitor provider credits. Local task records can be removed individually or by clearing site data. The schedule assumes a single repeating daily window in IST; it does not sync external calendars, check existing commitments or perform tasks for you. AI interpretations and estimated effort are suggestions.
 
 ## Attribution and submission
 

@@ -34,6 +34,10 @@ class HTTPTests(unittest.TestCase):
         status, body=self.call("/")
         self.assertEqual(status,200)
         self.assertIn(b"FocusSetu",body)
+        self.assertNotIn(b"Indus API key",body)
+        self.assertNotIn(b'type="password"',body)
+        _, js=self.call("/app.js")
+        self.assertNotIn(b"apiKey",js)
     def test_bad_request(self):
         with self.assertRaises(urllib.error.HTTPError) as e:
             self.call("/api/plan",{"tasks":[]})
@@ -59,6 +63,12 @@ class HTTPTests(unittest.TestCase):
             self.assertNotIn(b"fake-server-key",body)
             status,body=self.call("/api/extract",{"text":"Read a page","apiKey":"ignored-client-key"})
             self.assertEqual(status,200);model.assert_called_once_with("Read a page","fake-server-key");reserve.assert_called_once()
+    def test_no_visitor_key_fallback(self):
+        with patch.dict(os.environ,{"SARVAM_API_KEY":""}), patch("app.sarvam_extract") as model:
+            with self.assertRaises(urllib.error.HTTPError) as e:
+                self.call("/api/extract",{"text":"Read","apiKey":"fake-client-key"})
+            self.assertEqual(e.exception.code,503)
+            model.assert_not_called()
     def test_shared_quota_rejected_before_model(self):
         from rate_limit import QuotaExceeded
         with patch.dict(os.environ,{"SARVAM_API_KEY":"fake"}), patch("app.reserve",side_effect=QuotaExceeded("AI limit reached")), patch("app.sarvam_extract") as model:
