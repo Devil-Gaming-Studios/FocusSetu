@@ -123,4 +123,15 @@ async function board(action="list",postId=""){
 
 try{const stored=JSON.parse(localStorage.getItem(STORE)||"null");if(stored&&Array.isArray(stored.tasks)){tasks=stored.tasks.slice(0,30);source=stored.source||"SAVED TASKS";if(source==="OFFLINE SAMPLE")tasks.forEach(t=>t.demo=true)}}catch(_){}
 $("manual").onclick=addTask;$("addTask").onclick=addTask;$("demo").onclick=loadDemo;$("extract").onclick=extract;$("plan").onclick=plan;$("export").onclick=exportCalendar;["start","end","days","chunk"].forEach(id=>$(id).addEventListener("input",invalidate));
-readGame();$("nickname").value=player.nickname||""; $("focusQuest").onchange=renderTimer; $("timerStart").onclick=startTimer; $("timerPause").onclick=pauseTimer; $("timerFinish").onclick=finishTimer; $("publishStats").onclick=()=>board("publish"); $("removeStats").onclick=()=>board("remove"); $("refreshBoard").onclick=()=>board();$("publishPost").onclick=()=>board("post");$("shareAchievement").onclick=shareAchievement; renderTasks();setInterval(renderTimer,1000);board();checkAI();
+readGame();$("nickname").value=player.nickname||""; $("focusQuest").onchange=renderTimer; $("timerStart").onclick=startTimer; $("timerPause").onclick=pauseTimer; $("timerFinish").onclick=finishTimer; $("publishStats").onclick=()=>board("publish"); $("removeStats").onclick=()=>board("remove"); $("refreshBoard").onclick=()=>board();$("refreshFeed").onclick=()=>board();$("publishPost").onclick=()=>board("post");$("shareAchievement").onclick=shareAchievement; renderTasks();setInterval(renderTimer,1000);board();checkAI();
+
+const zones=["tracker","timer","rank","social"];
+function selectZone(zone,focus=false){
+ if(!zones.includes(zone))zone="tracker";
+ for(const id of zones){const active=id===zone;$("tab-"+id).setAttribute("aria-selected",String(active));$("tab-"+id).setAttribute("tabindex",active?"0":"-1");$("panel-"+id).hidden=!active}
+ $("socialProfile").hidden=!(zone==="rank"||zone==="social");
+ try{localStorage.setItem("focussetu.tab.v1",zone)}catch(_){}
+ if(focus)$("tab-"+zone).focus();
+}
+for(const id of zones){const tab=$("tab-"+id);tab.onclick=()=>selectZone(id);tab.addEventListener("keydown",e=>{let next=zones.indexOf(id);if(e.key==="ArrowRight")next=(next+1)%zones.length;else if(e.key==="ArrowLeft")next=(next+zones.length-1)%zones.length;else if(e.key==="Home")next=0;else if(e.key==="End")next=zones.length-1;else return;e.preventDefault();selectZone(zones[next],true)})}
+try{selectZone(localStorage.getItem("focussetu.tab.v1"))}catch(_){selectZone("tracker")}
