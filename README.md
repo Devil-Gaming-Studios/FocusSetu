@@ -35,6 +35,10 @@ Students and working people frequently express obligations as messy notes or mes
 - **Plan**: earliest deadline first with priority tie-breaks. Each task can be split into focus blocks, with a five-minute gap between sessions. The planner starts at the current time within the daily window, never plans after an explicit deadline, and reports overdue and unallocated minutes instead of promising impossible work. Date-only due dates are interpreted as 23:59 IST. All times are IST.
 - **Act**: downloads standards-inspired ICS events with UTC timestamps; import is manual. No implicit calendar or email access.
 
+## Deploy to Vercel
+
+Import this GitHub repository into a Vercel Hobby project. The configuration selects static assets from `static/` and Python file-based functions from `api/`; leave the framework preset as Other. No build command, environment variables, paid addons or custom domain are required. The public demo uses a fixture and manual task input. To use the live Sarvam extraction, a visitor must supply their own key for that request. On Vercel a shared server-side Sarvam key is intentionally ignored to prevent exposing an unauthenticated quota-spending proxy.
+
 ## Verification
 
 ```bash

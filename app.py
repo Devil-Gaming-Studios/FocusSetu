@@ -51,7 +51,7 @@ class Handler(SimpleHTTPRequestHandler):
         self.wfile.write(encoded)
     def do_GET(self):
         if self.path == "/api/health":
-            self.json_response({"status":"ok","serverKeyConfigured":bool(os.environ.get("SARVAM_API_KEY"))})
+            self.json_response({"status":"ok","serverKeyConfigured":bool(os.environ.get("SARVAM_API_KEY") and not os.environ.get("VERCEL"))})
         elif self.path == "/api/demo":
             self.json_response({"tasks":tasks_from(demo_tasks()),"source":"sample-fixture","model":None})
         elif self.path in ("/","/index.html","/styles.css","/app.js","/icon.svg"):
@@ -74,7 +74,7 @@ class Handler(SimpleHTTPRequestHandler):
                 raw = payload.get("text")
                 if not isinstance(raw,str) or not 1 <= len(raw.strip()) <= 6000:
                     raise ValueError("Add a note between 1 and 6000 characters.")
-                key = payload.get("apiKey") or os.environ.get("SARVAM_API_KEY")
+                key = payload.get("apiKey") or (os.environ.get("SARVAM_API_KEY") if not os.environ.get("VERCEL") else None)
                 if not isinstance(key,str) or not 1 <= len(key.strip()) <= 300:
                     raise ValueError("Enter your Sarvam Indus API key, or use sample/manual mode.")
                 self.json_response(sarvam_extract(raw,key.strip()))
