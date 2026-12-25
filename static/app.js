@@ -27,7 +27,12 @@ function renderTasks(){
   const flag=el("div",t.demo?(t.done?"✓ PRACTICE COMPLETE":"PRACTICE QUEST · NO XP"):(t.done?"✓ QUEST CLEARED":"QUEST "+String(i+1).padStart(2,"0")+" · +50 XP"),"quest-flag");card.append(flag);
   const title=field("Task","text",t.title,v=>{t.title=v;renderTimerOptions()},{maxlength:160});title.className="title";card.append(title);
   card.append(field("Minutes","number",t.minutes,v=>t.minutes=Number(v),{min:5,max:1200}));
-  card.append(field("Deadline (IST)","text",t.due,v=>t.due=v,{placeholder:"YYYY-MM-DDTHH:MM",maxlength:16}));
+  const deadline=el("div",undefined,"deadline-control");
+  const dueField=field("Deadline (IST)","text",t.due,v=>t.due=v,{placeholder:"YYYY-MM-DDTHH:MM",maxlength:16});
+  const choose=el("button","▦ Calendar / clock","picker-trigger");choose.type="button";
+  choose.setAttribute("aria-label","Choose deadline for "+(t.title||"quest"));
+  const dueInput=dueField.children[0];choose.onclick=()=>openPicker(dueInput.value,"date",value=>{dueInput.value=value;t.due=value;save();invalidate()});
+  deadline.append(dueField,choose);card.append(deadline);
   const pr=el("label","Priority");const select=el("select");["high","normal","low"].forEach(p=>{const o=el("option",p);o.value=p;select.append(o)});select.value=t.priority;select.addEventListener("change",()=>{t.priority=select.value;save();invalidate()});pr.append(select);card.append(pr);
   const del=el("button","×","delete");del.setAttribute("aria-label","Remove "+(t.title||"task"));del.onclick=()=>{tasks.splice(i,1);save();invalidate();renderTasks()};card.append(del);
   if(t.note)card.append(el("p",t.note,"note"));
@@ -184,3 +189,52 @@ $("resendCode").onclick=()=>authenticate("resend");
 $("signout").onclick=async()=>{try{if(timer.startedAt)pauseTimer();await requestApi("/api/auth",{action:"signout"});location.reload()}catch(e){alert("Unable to sign out. Try again.")}};
 if(typeof document.addEventListener==="function")document.addEventListener("visibilitychange",async()=>{if(!document.hidden&&activePlayer){try{const out=await requestApi("/api/auth");if(out.playerId!==activePlayer)location.reload()}catch(e){if(e.code===401){try{const renewed=await refreshSession();if(renewed.playerId!==activePlayer)location.reload()}catch(_){location.reload()}}}}});
 boot();
+
+// Calendar and clock are deliberately in IST, not the browser's local timezone.
+let pickerState=null;
+const two=n=>String(n).padStart(2,"0");
+function istToday(){const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());const get=k=>parts.find(p=>p.type===k).value;return get("year")+"-"+get("month")+"-"+get("day")}
+function validDate(s){if(!/^\d{4}-\d{2}-\d{2}$/.test(s))return false;const d=new Date(s+"T00:00:00Z");return !Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===s}
+function renderCalendar(){
+ const [year,month]=pickerState.month.split("-").map(Number);const date=new Date(Date.UTC(year,month-1,1));
+ $("pickerMonth").textContent=new Intl.DateTimeFormat("en-IN",{month:"long",year:"numeric",timeZone:"UTC"}).format(date);
+ const box=$("calendarDays");box.replaceChildren();for(let i=0;i<date.getUTCDay();i++)box.append(el("span"));
+ const count=new Date(Date.UTC(year,month,0)).getUTCDate();
+ for(let day=1;day<=count;day++){const iso=year+"-"+two(month)+"-"+two(day);const b=el("button",String(day));b.type="button";b.setAttribute("aria-label",iso);b.setAttribute("aria-pressed",String($("pickerDate").value===iso));b.onclick=()=>{$("pickerDate").value=iso;renderCalendar();const chosen=box.children[date.getUTCDay()+day-1];chosen.focus()};box.append(b)}
+}
+function moveMonth(delta){const [y,m]=pickerState.month.split("-").map(Number);const day=new Date(Date.UTC(y,m-1+delta,1));pickerState.month=day.toISOString().slice(0,7);renderCalendar()}
+function renderDial(){
+ const h=Number($("pickerHour").value),m=Number($("pickerMinute").value),isPM=h>=12;
+ const mode=pickerState.mode;
+ for(const [id,on] of [["hoursDial",mode==="hour"],["minutesDial",mode==="minute"],["pickerAM",!isPM],["pickerPM",isPM]])$(id).setAttribute("aria-pressed",String(on));
+ const box=$("clockDial");box.replaceChildren();const center=el("strong",two(h)+":"+two(m),"clock-center");box.append(center);
+ for(let i=0;i<12;i++){const val=mode==="hour"?(i||12):i*5;const b=el("button",mode==="hour"?String(val):two(val),"dial-pos-"+i);b.type="button";b.setAttribute("aria-label",mode==="hour"?"Hour "+val+(isPM?" PM":" AM"):"Minute "+two(val));b.setAttribute("aria-pressed",String(mode==="hour"?h%12===i:m===val));b.onclick=()=>{if(mode==="hour"){$("pickerHour").value=String(i+(isPM?12:0));pickerState.mode="minute"}else $("pickerMinute").value=String(val);renderDial();$("clockDial").children[i+1].focus()};box.append(b)}
+}
+function togglePickerTime(){$("pickerTime").hidden=pickerState.kind==="date"&&!$("pickerHasTime").checked}
+function openPicker(value,kind,commit){
+ const date=kind==="date"&&validDate(value.slice(0,10))?value.slice(0,10):istToday();
+ const raw=kind==="time"?value:value.includes("T")?value.split("T")[1]:"23:59";
+ let [hour,minute]=raw.split(":").map(Number);if(!Number.isInteger(hour)||hour<0||hour>23||!Number.isInteger(minute)||minute<0||minute>59){hour=18;minute=0}
+ pickerState={kind,commit,month:date.slice(0,7),mode:"hour"};
+ $("pickerTitle").textContent=kind==="date"?"Choose quest deadline":"Choose daily time";
+ $("pickerDate").value=date;$("pickerHour").value=String(hour);$("pickerMinute").value=String(minute);
+ $("pickerHasTime").checked=kind==="time"||value.includes("T");$("pickerCalendar").hidden=kind==="time";$("pickerClear").hidden=kind==="time";$("pickerError").textContent="";
+ if(kind==="date")renderCalendar();togglePickerTime();renderDial();$("dateTimePicker").showModal();
+}
+function applyPicker(){
+ if(!pickerState)return;const {kind,commit}=pickerState;
+ const day=$("pickerDate").value,withTime=kind==="time"||$("pickerHasTime").checked;
+ const h=Number($("pickerHour").value),m=Number($("pickerMinute").value);
+ if(kind==="date"&&!validDate(day)){$("pickerError").textContent="Choose a valid date.";return}
+ if(withTime&&($("pickerHour").value===""||$("pickerMinute").value===""||!Number.isInteger(h)||h<0||h>23||!Number.isInteger(m)||m<0||m>59)){$("pickerError").textContent="Enter an hour 0–23 and minute 0–59.";return}
+ const time=two(h)+":"+two(m);commit(kind==="time"?time:day+(withTime?"T"+time:""));$("dateTimePicker").close();
+}
+$("prevMonth").onclick=()=>moveMonth(-1);$("nextMonth").onclick=()=>moveMonth(1);
+$("pickerDate").addEventListener("input",()=>{if(validDate($("pickerDate").value)){pickerState.month=$("pickerDate").value.slice(0,7);renderCalendar()}});
+$("pickerHasTime").onchange=togglePickerTime;
+$("hoursDial").onclick=()=>{pickerState.mode="hour";renderDial()};$("minutesDial").onclick=()=>{pickerState.mode="minute";renderDial()};
+for(const [id,offset] of [["pickerAM",0],["pickerPM",12]])$(id).onclick=()=>{$("pickerHour").value=String(Number($("pickerHour").value)%12+offset);renderDial()};
+for(const id of ["pickerHour","pickerMinute"])$(id).addEventListener("input",renderDial);
+$("pickerApply").onclick=applyPicker;$("pickerClear").onclick=()=>{if(pickerState?.kind==="date"){pickerState.commit("");$("dateTimePicker").close()}};
+$("pickerCancel").onclick=$("pickerClose").onclick=()=>$("dateTimePicker").close();
+for(const [button,id] of [["startPicker","start"],["endPicker","end"]])$(button).onclick=()=>openPicker($(id).value,"time",value=>{$(id).value=value;invalidate()});
