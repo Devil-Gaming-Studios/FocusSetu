@@ -4,6 +4,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json, os, urllib.request, urllib.error
 from community import community
+from rate_limit import reserve, QuotaExceeded
 from planner import IST, tasks_from, build_plan, demo_tasks
 
 STATIC = Path(__file__).parent / "static"
@@ -15,11 +16,11 @@ def sarvam_extract(raw, key):
     now = datetime.now(IST).isoformat(timespec="minutes")
     payload = {"model":"sarvam-105b", "messages":[{"role":"system","content":SYSTEM},
         {"role":"user","content":json.dumps({"current_ist":now,"brain_dump":raw},ensure_ascii=False)}],
-        "temperature":0.2,"reasoning_effort":None,"max_tokens":3000,"response_format":{"type":"json_object"}}
+        "temperature":0.2,"reasoning_effort":None,"max_tokens":1600,"response_format":{"type":"json_object"}}
     request = urllib.request.Request(API_URL, data=json.dumps(payload).encode(),
                                      headers={"Content-Type":"application/json","api-subscription-key":key})
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with urllib.request.urlopen(request, timeout=45) as response:
             output = json.loads(response.read(200000))
         content = output["choices"][0]["message"]["content"]
         if not isinstance(content, str):
@@ -27,7 +28,7 @@ def sarvam_extract(raw, key):
         tasks = tasks_from(json.loads(content)["tasks"])
         return {"tasks":tasks,"source":"sarvam-105b","model":"sarvam-105b"}
     except urllib.error.HTTPError as e:
-        errors = {403:"Sarvam rejected your API key. Check your Indus key and credits.",429:"Sarvam rate limit reached. Try again later.",400:"Sarvam rejected the request. Try simplifying your text."}
+        errors = {403:"Sarvam authentication failed. Ask the project owner to check the server key and credits.",429:"Sarvam rate limit reached. Try again later.",400:"Sarvam rejected the request. Try simplifying your text."}
         raise RuntimeError(errors.get(e.code, "Sarvam is temporarily unavailable.")) from None
     except (urllib.error.URLError, TimeoutError):
         raise RuntimeError("Unable to reach Sarvam. Try again, or use the demo/manual mode.") from None
@@ -55,7 +56,7 @@ class Handler(SimpleHTTPRequestHandler):
             try: self.json_response(community())
             except RuntimeError as ex: self.json_response({"error":str(ex)},503)
         elif self.path == "/api/health":
-            self.json_response({"status":"ok","serverKeyConfigured":bool(os.environ.get("SARVAM_API_KEY") and not os.environ.get("VERCEL"))})
+            self.json_response({"status":"ok","serverKeyConfigured":bool(os.environ.get("SARVAM_API_KEY"))})
         elif self.path == "/api/demo":
             self.json_response({"tasks":tasks_from(demo_tasks()),"source":"sample-fixture","model":None})
         elif self.path in ("/","/index.html","/styles.css","/game.js","/app.js","/icon.svg"):
@@ -78,14 +79,21 @@ class Handler(SimpleHTTPRequestHandler):
                 self.json_response(community(payload))
             elif self.path == "/api/extract":
                 raw = payload.get("text")
-                if not isinstance(raw,str) or not 1 <= len(raw.strip()) <= 6000:
-                    raise ValueError("Add a note between 1 and 6000 characters.")
-                key = payload.get("apiKey") or (os.environ.get("SARVAM_API_KEY") if not os.environ.get("VERCEL") else None)
+                if not isinstance(raw,str) or not 1 <= len(raw.strip()) <= 3000:
+                    raise ValueError("Add a note between 1 and 3000 characters.")
+                configured_key = os.environ.get("SARVAM_API_KEY","").strip()
+                key = configured_key or payload.get("apiKey")
                 if not isinstance(key,str) or not 1 <= len(key.strip()) <= 300:
                     raise ValueError("Enter your Sarvam Indus API key, or use sample/manual mode.")
+                if configured_key:
+                    # Vercel overwrites forwarded IP headers; trust only there.
+                    ip = self.headers.get("x-vercel-forwarded-for") if os.getenv("VERCEL") else self.client_address[0]
+                    reserve(ip or "unknown", configured_key)
                 self.json_response(sarvam_extract(raw,key.strip()))
             else:
                 self.json_response(build_plan(tasks_from(payload.get("tasks")),payload.get("settings")))
+        except QuotaExceeded as ex:
+            self.json_response({"error":str(ex)},429)
         except (ValueError, TypeError) as ex:
             self.json_response({"error":str(ex)},400)
         except RuntimeError as ex:

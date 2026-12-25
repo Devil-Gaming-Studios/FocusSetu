@@ -17,9 +17,9 @@ python app.py
 # Open http://127.0.0.1:8000
 ```
 
-Click **Try example (offline)** to explore the plan without credentials, or paste a Sarvam API key from [Indus](https://indus.sarvam.ai/) into the password field and extract tasks from your own notes. The offline fixture is not a live AI response.
+Click **Try example (offline)** to explore the plan without credentials, or extract quests from your notes directly when shared server AI is configured; otherwise use a private fallback key from [Indus](https://indus.sarvam.ai/). The offline fixture is not a live AI response.
 
-Alternatively, for a private local server only, set `SARVAM_API_KEY` in your process environment (don't commit secrets). Shells do not automatically load .env.example.
+To enable shared server AI, set `SARVAM_API_KEY` in your process environment (don't commit secrets). Shells do not automatically load .env.example.
 
 ### Demo in 90 seconds
 1. Click Try example. Review the four sample tasks and estimates.
@@ -41,7 +41,7 @@ Students and working people frequently express obligations as messy notes or mes
 
 ## Deploy to Vercel
 
-Import this GitHub repository into a Vercel Hobby project. The configuration selects static assets from `static/` and Python file-based functions from `api/`; leave the framework preset as Other. No build command, environment variables, paid addons or custom domain are required. The public demo uses a fixture and manual task input. To use the live Sarvam extraction, a visitor must supply their own key for that request. On Vercel a shared server-side Sarvam key is intentionally ignored to prevent exposing an unauthenticated quota-spending proxy.
+Import this GitHub repository into a Vercel Hobby project. The configuration selects static assets from `static/` and Python file-based functions from `api/`; leave the framework preset as Other. No build command, paid addons or custom domain are required. Add server-only Production `SARVAM_API_KEY` to enable shared AI. The public demo uses a fixture and manual task input. A configured server credential is used automatically and never exposed. Redis atomically caps shared requests at 30/day globally, 5 per client IP hash/day, and a 20-second per-client gap. Unconfigured Redis uses conservative per-instance limits, which cannot guarantee a global cap across cold starts. Configured Redis errors fail closed. Notes are limited to 3,000 characters and output to 1,600 tokens; unsuccessful attempts also count against limits.
 
 ## Verification
 
@@ -54,7 +54,7 @@ The sample workflow runs offline. Live calls require a valid Sarvam API key and 
 
 ## Privacy and limitations
 
-Notes are sent to Sarvam only when you click Extract; do not paste sensitive content. The key is sent to the same-origin backend for that request and is not stored by this app. Use localhost or HTTPS if deployed. Never deploy a shared server key to a public endpoint without rate limiting/authentication. Local task records can be removed individually or by clearing site data. The schedule assumes a single repeating daily window in IST; it does not sync external calendars, check existing commitments or perform tasks for you. AI interpretations and estimated effort are suggestions.
+Notes are sent to Sarvam only when you click Extract; do not paste sensitive content. The key is sent to the same-origin backend for that request and is not stored by this app. Use localhost or HTTPS if deployed. Shared server key use is bounded by the rate limiter; keep it in the server-only environment and monitor provider credits. Local task records can be removed individually or by clearing site data. The schedule assumes a single repeating daily window in IST; it does not sync external calendars, check existing commitments or perform tasks for you. AI interpretations and estimated effort are suggestions.
 
 ## Attribution and submission
 

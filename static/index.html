@@ -19,10 +19,10 @@
 <p id="gameFeedback" class="game-feedback" role="status" aria-live="polite"></p>
 </section>
 <section class="card capture"><div class="section-head"><div><p class="overline">WORLD 01 · MISSION CONTROL</p><h2>Accept new quests</h2></div><span class="badge">SARVAM 105B</span></div>
-<label for="notes">Quest briefing · What's on your plate?</label><textarea id="notes" maxlength="6000" placeholder="Kal DSA graph practice karni hai, project proposal 28 December 10pm se pehle submit karna hai, teammate ko call karo..."></textarea>
-<div class="key-row"><label for="key">Sarvam API key <small>(used only for extraction, never saved)</small></label><input type="password" id="key" autocomplete="off" placeholder="Paste your Indus API key"></div>
+<label for="notes">Quest briefing · What's on your plate?</label><textarea id="notes" maxlength="3000" placeholder="Kal DSA graph practice karni hai, project proposal 28 December 10pm se pehle submit karna hai, teammate ko call karo..."></textarea>
+<p class="hint" id="aiMode" role="status">Checking shared Sarvam AI availability…</p><div id="keyRow" class="key-row" hidden><label for="key">Private fallback key <small>(only when server AI is unavailable; never saved)</small></label><input type="password" id="key" autocomplete="off" placeholder="Paste your Indus API key"></div>
 <div class="actions"><button class="primary" id="extract">Extract quests <span>↗</span></button><button id="demo">Play tutorial (offline)</button><button id="manual">+ Manual quest</button></div>
-<p class="hint">AI estimates are suggestions; review every task. Extraction sends the note to Sarvam. Sample mode uses a labeled fixture, not AI.</p><p id="status" class="status" aria-live="polite"></p>
+<p class="hint">AI estimates are suggestions; review every task. Extraction sends the note to Sarvam. Shared AI is quota-limited. Sample mode uses a labeled fixture, not AI.</p><p id="status" class="status" aria-live="polite"></p>
 </section>
 <section class="card review"><div class="section-head"><div><p class="overline">WORLD 02 · INVENTORY</p><h2>Quest log</h2></div><span class="badge subtle" id="source">MANUAL</span></div>
 <div id="taskList" class="task-list"></div><button id="addTask" class="dashed">+ Add another quest</button>

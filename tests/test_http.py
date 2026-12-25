@@ -1,3 +1,4 @@
+import os
 import threading
 import unittest
 import json
@@ -50,6 +51,19 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(payload["response_format"]["type"],"json_object")
         self.assertEqual(req.get_header("Api-subscription-key"),"fake-test-key")
         self.assertEqual(out["tasks"][0]["title"],"पढ़ाई")
+    def test_shared_server_key_is_default(self):
+        expected={"tasks":[],"source":"sarvam-105b","model":"sarvam-105b"}
+        with patch.dict(os.environ,{"SARVAM_API_KEY":"fake-server-key"}), patch("app.reserve") as reserve, patch("app.sarvam_extract",return_value=expected) as model:
+            status,body=self.call("/api/health")
+            self.assertTrue(json.loads(body)["serverKeyConfigured"])
+            self.assertNotIn(b"fake-server-key",body)
+            status,body=self.call("/api/extract",{"text":"Read a page","apiKey":"ignored-client-key"})
+            self.assertEqual(status,200);model.assert_called_once_with("Read a page","fake-server-key");reserve.assert_called_once()
+    def test_shared_quota_rejected_before_model(self):
+        from rate_limit import QuotaExceeded
+        with patch.dict(os.environ,{"SARVAM_API_KEY":"fake"}), patch("app.reserve",side_effect=QuotaExceeded("AI limit reached")), patch("app.sarvam_extract") as model:
+            with self.assertRaises(urllib.error.HTTPError) as e:self.call("/api/extract",{"text":"Read"})
+            self.assertEqual(e.exception.code,429);model.assert_not_called()
     def test_invalid_model_contract(self):
         fake={"choices":[{"message":{"content":json.dumps({"tasks":[{"title":"Oops","minutes":-10,"priority":"high","due":"","note":""}]})}}]}
         response=MagicMock()

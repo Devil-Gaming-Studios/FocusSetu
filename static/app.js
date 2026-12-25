@@ -1,6 +1,6 @@
 "use strict";
 const $=id=>document.getElementById(id);
-let tasks=[], result=null, source="MANUAL"; let timer={seconds:0,startedAt:0,quest:""}, focusSeconds=0, player={};
+let tasks=[], result=null, source="MANUAL"; let serverAI=false; let timer={seconds:0,startedAt:0,quest:""}, focusSeconds=0, player={};
 const STORE="focussetu.tasks.v1"; const GAME_STORE="focussetu.game.v1";
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
 function status(id,message,error=false){$(id).textContent=message;$(id).classList.toggle("error",error)}
@@ -45,9 +45,10 @@ async function loadDemo(){
  $("demo").disabled=true;status("status","Loading sample...");
  try{const out=await api("/api/demo");tasks=out.tasks.map(t=>({...t,demo:true}));source="OFFLINE SAMPLE";save();invalidate();renderTasks();$("notes").value="Sample: kal DSA graph practice (45 min), submit mini-project proposal, call teammate, review Java notes.";status("status","Loaded a sample fixture. No AI call was made. Review then build a plan.");$("taskList").scrollIntoView({behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"nearest"})}catch(e){status("status",e.message,true)}finally{$("demo").disabled=false}
 }
+async function checkAI(){try{const out=await api("/api/health");serverAI=out.serverKeyConfigured===true;$("keyRow").hidden=serverAI;$("aiMode").textContent=serverAI?"AI ONLINE · Powered by shared Sarvam AI; no API key needed. Limited daily requests.":"Shared AI is not configured. Use your own private key or play manually."}catch(e){$("keyRow").hidden=false;$("aiMode").textContent="AI availability could not be checked. Manual and tutorial modes remain available."}}
 async function extract(){
  $("extract").disabled=true;status("status","Sarvam 105B is structuring your notes…");
- try{const out=await api("/api/extract",{text:$("notes").value,apiKey:$("key").value});$("key").value="";if(tasks.length+out.tasks.length>30)throw new Error("Too many tasks: remove some and try again.");tasks.push(...out.tasks);source="SARVAM 105B";save();invalidate();renderTasks();status("status","Added "+out.tasks.length+" extracted tasks. Check dates and estimated effort.")}catch(e){status("status",e.message,true)}finally{$("extract").disabled=false}
+ try{const out=await api("/api/extract",{text:$("notes").value,...(serverAI?{}:{apiKey:$("key").value})});$("key").value="";if(tasks.length+out.tasks.length>30)throw new Error("Too many tasks: remove some and try again.");tasks.push(...out.tasks);source="SARVAM 105B";save();invalidate();renderTasks();status("status","Added "+out.tasks.length+" extracted tasks. Check dates and estimated effort.")}catch(e){status("status",e.message,true)}finally{$("extract").disabled=false}
 }
 function formatTime(iso){return iso.slice(11,16)}
 function showPlan(r){
@@ -122,4 +123,4 @@ async function board(action="list",postId=""){
 
 try{const stored=JSON.parse(localStorage.getItem(STORE)||"null");if(stored&&Array.isArray(stored.tasks)){tasks=stored.tasks.slice(0,30);source=stored.source||"SAVED TASKS";if(source==="OFFLINE SAMPLE")tasks.forEach(t=>t.demo=true)}}catch(_){}
 $("manual").onclick=addTask;$("addTask").onclick=addTask;$("demo").onclick=loadDemo;$("extract").onclick=extract;$("plan").onclick=plan;$("export").onclick=exportCalendar;["start","end","days","chunk"].forEach(id=>$(id).addEventListener("input",invalidate));
-readGame();$("nickname").value=player.nickname||""; $("focusQuest").onchange=renderTimer; $("timerStart").onclick=startTimer; $("timerPause").onclick=pauseTimer; $("timerFinish").onclick=finishTimer; $("publishStats").onclick=()=>board("publish"); $("removeStats").onclick=()=>board("remove"); $("refreshBoard").onclick=()=>board();$("publishPost").onclick=()=>board("post");$("shareAchievement").onclick=shareAchievement; renderTasks();setInterval(renderTimer,1000);board();
+readGame();$("nickname").value=player.nickname||""; $("focusQuest").onchange=renderTimer; $("timerStart").onclick=startTimer; $("timerPause").onclick=pauseTimer; $("timerFinish").onclick=finishTimer; $("publishStats").onclick=()=>board("publish"); $("removeStats").onclick=()=>board("remove"); $("refreshBoard").onclick=()=>board();$("publishPost").onclick=()=>board("post");$("shareAchievement").onclick=shareAchievement; renderTasks();setInterval(renderTimer,1000);board();checkAI();
