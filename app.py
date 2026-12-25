@@ -87,6 +87,16 @@ class Handler(SimpleHTTPRequestHandler):
         return auth.verify(auth.cookies(self.headers)[0],fresh=fresh)
     def do_GET(self):
         path=self.path.split("?",1)[0]
+        if path=="/api/recovery-callback":
+            try:
+                query=parse_qs(urlsplit(self.path).query)
+                headers=auth.recovery_callback(query.get("code",[""])[0],self.headers)
+                target="/?recovery=ready"
+            except (auth.AuthError,auth.AuthUnavailable,ValueError):
+                target="/?error=recovery_failed";headers=[auth.recovery_cookie("verifier"),auth.recovery_cookie("access")]
+            self.send_response(303);self.send_header("Location",target);self.send_header("Cache-Control","private, no-store")
+            for name,value in headers:self.send_header(name,value)
+            self.end_headers();return
         if path=="/api/oauth-callback":
             try:
                 query=parse_qs(urlsplit(self.path).query)
@@ -99,6 +109,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers();return
         try:
             if path=="/api/auth":
+                if auth.recovery_status(self.headers):
+                    self.json_response({"authenticated":False,"recovery":True});return
                 uid=self.require_user(fresh=True)
                 self.json_response({"authenticated":True,"playerId":auth.public_id(uid)})
             elif path=="/api/leaderboard":

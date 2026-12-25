@@ -99,3 +99,41 @@ class ImmediateSignupTests(unittest.TestCase):
             self.assertTrue(result["authenticated"])
             req.assert_called_once_with("signup",{"email":"hello@example.com","password":"test-password"})
             with self.assertRaises(auth.AuthError):auth.action({"action":"resend","email":"hello@example.com"},{})
+
+class PasswordRecoveryTests(unittest.TestCase):
+    def setUp(self):auth.RESEND.clear()
+    def test_recovery_generic_throttled(self):
+        with patch.dict(os.environ,{"VERCEL":"1"}),patch("session_auth.request",return_value={}) as req:
+            result,headers=auth.recovery_start({"email":"qa@example.com"},{})
+            self.assertIn("If an account exists",result["message"])
+            name,payload=req.call_args.args
+            self.assertIn("recover?redirect_to=",name)
+            self.assertIn("recovery-callback",name)
+            self.assertNotIn("password",payload)
+            self.assertEqual(payload["code_challenge_method"],"s256")
+            self.assertIn("HttpOnly",headers[0][1]);self.assertIn("Secure",headers[0][1]);self.assertIn("Max-Age=900",headers[0][1])
+            again,_=auth.recovery_start({"email":"qa@example.com"},{})
+            self.assertEqual(result,again);self.assertEqual(req.call_count,1)
+    def test_callback_uses_separate_cookie_and_requires_verifier(self):
+        with patch.dict(os.environ,{"VERCEL":"1"}):
+            with self.assertRaises(auth.AuthError):auth.recovery_callback("code123456789",{})
+            verifier="a"*64;token=jwt()
+            with patch("session_auth.request",return_value={"access_token":token,"refresh_token":"private-refresh"}) as req,patch("session_auth.verify",return_value=UID):
+                headers=auth.recovery_callback("code123456789",{"Cookie":"__Host-fs-recovery-verifier="+verifier})
+                req.assert_called_once_with("token?grant_type=pkce",{"auth_code":"code123456789","code_verifier":verifier})
+                self.assertTrue(any("fs-access=;" in v for _,v in headers))
+                self.assertTrue(any("fs-recovery-access="+token in v for _,v in headers))
+                self.assertNotIn("private-refresh",str(headers))
+    def test_reset_requires_recovery_not_normal_session(self):
+        with patch("session_auth.request") as req:
+            with self.assertRaises(auth.AuthError):auth.recovery_finish({"password":"new-password"},{"Cookie":"fs-access="+jwt()})
+            req.assert_not_called()
+    def test_reset_updates_and_signs_out(self):
+        token=jwt()
+        with patch.dict(os.environ,{"VERCEL":"1"}),patch("session_auth.verify",return_value=UID),patch("session_auth.request",return_value={}) as req:
+            data,headers=auth.recovery_finish({"password":"strong-password"},{"Cookie":"__Host-fs-recovery-access="+token})
+            self.assertEqual(req.call_args_list[0].args,("user",{"password":"strong-password"},token))
+            self.assertEqual(req.call_args_list[0].kwargs,{"method":"PUT"})
+            self.assertEqual(req.call_args_list[1].args,("logout?scope=global",{},token))
+            self.assertFalse(data["authenticated"])
+            self.assertTrue(all("Max-Age=0" in v for _,v in headers))

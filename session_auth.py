@@ -37,13 +37,13 @@ def site_origin(headers=None):
 def valid_origin(headers):
     return headers.get("Origin")==site_origin(headers) and headers.get("Sec-Fetch-Site","same-origin") in ("same-origin","none")
 
-def request(path, payload=None, access=None):
+def request(path, payload=None, access=None, method=None):
     if not configured(): raise AuthUnavailable("Sign-in service is not configured yet.")
     url,key=settings()
     headers={"apikey":key,"Accept":"application/json","Content-Type":"application/json"}
     if access: headers["Authorization"]="Bearer "+access
     elif key.startswith("eyJ"): headers["Authorization"]="Bearer "+key
-    req=urllib.request.Request(url+"/auth/v1/"+path,data=json.dumps(payload).encode() if payload is not None else None,headers=headers)
+    req=urllib.request.Request(url+"/auth/v1/"+path,data=json.dumps(payload).encode() if payload is not None else None,headers=headers,method=method)
     try:
         with urllib.request.urlopen(req,timeout=10) as r:
             body=r.read(100000)
@@ -54,7 +54,10 @@ def request(path, payload=None, access=None):
         if code=="email_not_confirmed":raise AuthError("Email not confirmed. Open the confirmation instructions from your latest email, or request a new message." if confirmation_enabled() else "This existing account is awaiting confirmation. Ask the project owner to recover it without changing your password or data.") from None
         if ex.code==429 or code in ("over_email_send_rate_limit","over_request_rate_limit"):raise AuthError("Email or request limit reached. Wait before trying again; repeated requests may extend the wait.") from None
         if path.startswith("verify") and ex.code in (400,401,403,422):raise AuthError("Verification code is invalid or expired. Check the latest email, or request a new code.") from None
-        if ex.code in (400,401,403,422):raise AuthError("Unable to sign in or complete the request. Check your details and verify your email.") from None
+        if path.startswith("token?grant_type=password") and ex.code in (400,401,403,422):raise AuthError("Email or password is incorrect. Check both, or use Forgot password.") from None
+        if path.startswith("signup") and ex.code in (400,401,403,422):raise AuthError("Could not create account. If you already registered, sign in or use Forgot password; otherwise check your email and password.") from None
+        if path=="user" and method=="PUT" and ex.code in (400,401,403,422):raise AuthError("Password could not be updated. Choose a different strong password or request a fresh reset link.") from None
+        if ex.code in (400,401,403,422):raise AuthError("Unable to complete this request. Try again or contact support.") from None
         raise AuthUnavailable("Sign-in service temporarily unavailable.") from None
     except (ValueError,TimeoutError,urllib.error.URLError):
         raise AuthUnavailable("Sign-in service temporarily unavailable.") from None
@@ -159,9 +162,72 @@ def oauth_callback(code,headers):
     _,out=session_result(request("token?grant_type=pkce",{"auth_code":code,"code_verifier":verifier}))
     return out+[oauth_cookie()]
 
+def recovery_cookie(name,value="",age=0):
+    secure="; Secure" if cookie_names()[0].startswith("__Host-") else ""
+    key=("__Host-" if secure else "")+"fs-recovery-"+name
+    if value and not re.fullmatch(r"[A-Za-z0-9_.~-]{1,3800}",value):raise AuthError("Invalid recovery session.")
+    return ("Set-Cookie",f"{key}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={age}"+secure)
+
+def recovery_value(headers,name):
+    key=("__Host-" if cookie_names()[0].startswith("__Host-") else "")+"fs-recovery-"+name
+    try:
+        jar=SimpleCookie();jar.load(headers.get("Cookie",""));return jar[key].value
+    except (KeyError,ValueError):return ""
+
+def recovery_start(payload,headers):
+    import secrets
+    email=email_address(payload)
+    generic={"authenticated":False,"message":"If an account exists and can receive email, a reset link was requested. Open the latest email in this same browser. Wait before requesting another."}
+    try:throttle_email(email)
+    except AuthError:return generic,[]
+    verifier=secrets.token_urlsafe(48)
+    challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    try:
+        request("recover?"+urlencode({"redirect_to":site_origin(headers)+"/api/recovery-callback"}),{"email":email,"code_challenge":challenge,"code_challenge_method":"s256"})
+    except AuthError:
+        # Do not reveal whether an address exists, or if the provider refused delivery.
+        return generic,[]
+    return generic,[recovery_cookie("verifier",verifier,900),recovery_cookie("access")]
+
+def recovery_callback(code,headers):
+    verifier=recovery_value(headers,"verifier")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{10,200}",code or "") or not re.fullmatch(r"[A-Za-z0-9_-]{43,128}",verifier):raise AuthError("Recovery link expired. Request another in this browser.")
+    data=request("token?grant_type=pkce",{"auth_code":code,"code_verifier":verifier})
+    access=data.get("access_token","")
+    verify(access,fresh=True);_,expiry=claims(access)
+    # Separate cookie: recovery sessions never authorize arcade APIs.
+    return cookie_headers()+[recovery_cookie("verifier"),recovery_cookie("access",access,min(600,max(0,int(expiry-time.time()))))]
+
+def recovery_status(headers):
+    access=recovery_value(headers,"access")
+    if not access:return False
+    verify(access,fresh=True)
+    return True
+
+def recovery_finish(payload,headers):
+    access=recovery_value(headers,"access")
+    if not access:raise AuthError("Reset session expired. Request a new link.")
+    verify(access,fresh=True)
+    password=payload.get("password")
+    if not isinstance(password,str) or not 8<=len(password)<=128:raise ValueError("Password must be 8–128 characters.")
+    request("user",{"password":password},access,method="PUT")
+    try:request("logout?scope=global",{},access)
+    except (AuthError,AuthUnavailable):pass
+    finally:forget(access)
+    return {"authenticated":False,"message":"Password updated. Sign in using your new password."},cookie_headers()+[recovery_cookie("access"),recovery_cookie("verifier")]
+
 def action(payload,headers):
     op=payload.get("action")
     access,refresh=cookies(headers)
+    if op=="forgot":return recovery_start(payload,headers)
+    if op=="reset":return recovery_finish(payload,headers)
+    if op=="cancelRecovery":
+        recovery=recovery_value(headers,"access")
+        if recovery:
+            try:request("logout?scope=local",{},recovery)
+            except (AuthError,AuthUnavailable):pass
+            forget(recovery)
+        return {"authenticated":False},[recovery_cookie("access"),recovery_cookie("verifier")]
     if op=="github":return oauth_start(headers)
     if op=="signin":
         return session_result(request("token?grant_type=password",credentials(payload)))

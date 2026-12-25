@@ -161,28 +161,32 @@ readGame();player.publicId=activePlayer;delete player.token;$("nickname").value=
  $("loginGate").hidden=true;$("arcade").hidden=false;$("signout").hidden=false;
 }
 async function authenticate(action){
- if(action==="resend"&&Date.now()<resendUntil){status("authStatus","Wait 60 seconds before requesting another email.",true);return}
- for(const id of ["signin","signup","verifyCode","resendCode"])$(id).disabled=true;status("authStatus","Connecting to sign-in service…");
+ if((action==="resend"||action==="forgot")&&Date.now()<resendUntil){status("authStatus","Wait 60 seconds before requesting another email.",true);return}
+ for(const id of ["signin","signup","verifyCode","resendCode","forgotPassword"])$(id).disabled=true;status("authStatus","Connecting to sign-in service…");
  try{
   const payload={action,email:$("authEmail").value};if(action==="signup"||action==="signin")payload.password=$("authPassword").value;if(action==="verify")payload.code=$("authCode").value;
-  if(action==="resend"||action==="signup")resendUntil=Date.now()+60000;
+  if(action==="resend"||action==="signup"||action==="forgot")resendUntil=Date.now()+60000;
   const data=await requestApi("/api/auth",payload);
    $("authPassword").value="";$("authCode").value="";
-  if(data.authenticated)enterArcade(data.playerId);else status("authStatus",data.message||"Verify your email and sign in.");
- }catch(e){status("authStatus",e.message,true)}finally{for(const id of ["signin","signup","verifyCode","resendCode"])$(id).disabled=false; if(Date.now()<resendUntil){$("resendCode").disabled=true;setTimeout(()=>{$("resendCode").disabled=false},Math.max(0,resendUntil-Date.now()))}}
+  if(data.authenticated)enterArcade(data.playerId);else status("authStatus",data.message||"Sign in to continue.");
+ }catch(e){status("authStatus",e.message,true)}finally{for(const id of ["signin","signup","verifyCode","resendCode","forgotPassword"])$(id).disabled=false; if(Date.now()<resendUntil){$("resendCode").disabled=true;setTimeout(()=>{$("resendCode").disabled=false},Math.max(0,resendUntil-Date.now()))}}
 }
 async function boot(){
  // Read only whether the provider returned an error or confirmation redirect; discard all query/fragment values.
  const redirect=!!(location.hash||location.search);
+ const recoveryFailed=/(?:[?&])error=recovery_failed(?:&|$)/.test(location.search||"");
  const oauthFailed=/(?:[?&])error=oauth_failed(?:&|$)/.test(location.search||"");
  const failed=/(?:[?#&])error(?:_code|_description)?=/.test((location.search||"")+(location.hash||""));
  if(redirect)history.replaceState(null,"",location.pathname||"/");
  try{const health=await requestApi("/api/health");if(health.emailConfirmationRequired===true){$("resendControls").hidden=false;$("confirmationHint").textContent="New players: check your latest email and open the confirmation link, then return to sign in."}if(health.githubOAuth===true)$("githubLogin").hidden=false;if(health.otpConfirmation===true){$("otpFields").hidden=false;$("confirmationHint").textContent="Enter the verification code from your latest email, then verify."}}catch(_){}
- try{let out;try{out=await requestApi("/api/auth")}catch(e){if(e.code!==401)throw e;out=await refreshSession()}if(out.authenticated)enterArcade(out.playerId)}
- catch(e){status("authStatus",e.code===401?(oauthFailed?"GitHub sign-in failed or expired. Try again.":failed?"Confirmation link invalid or expired. Enter your email and request a new message when the provider rate limit allows.":redirect?"If your email was confirmed, sign in now.":"Sign in or create an account to play."):e.message,e.code!==401)}
+ try{let out;try{out=await requestApi("/api/auth")}catch(e){if(e.code!==401)throw e;out=await refreshSession()}if(out.recovery){$("loginGate").hidden=true;$("recoveryGate").hidden=false;return}if(out.authenticated)enterArcade(out.playerId)}
+ catch(e){status("authStatus",e.code===401?(recoveryFailed?"Reset link expired or opened in another browser. Request a new one.":oauthFailed?"GitHub sign-in failed or expired. Try again.":failed?"Confirmation link invalid or expired. Enter your email and request a new message when the provider rate limit allows.":redirect?"If your email was confirmed, sign in now.":"Sign in or create an account to play."):e.message,e.code!==401)}
 }
 $("authForm").onsubmit=e=>{e.preventDefault();authenticate("signin")};
 $("signup").onclick=()=>authenticate("signup");
+$("forgotPassword").onclick=()=>authenticate("forgot");
+$("recoveryForm").onsubmit=async e=>{e.preventDefault();const password=$("newPassword").value;if(password!==$("confirmPassword").value){status("recoveryStatus","Passwords must match.",true);return}$("resetPassword").disabled=true;try{const out=await requestApi("/api/auth",{action:"reset",password});$("newPassword").value="";$("confirmPassword").value="";$("recoveryGate").hidden=true;$("loginGate").hidden=false;status("authStatus",out.message)}catch(err){status("recoveryStatus",err.message,true)}finally{$("resetPassword").disabled=false}};
+$("cancelRecovery").onclick=async()=>{try{await requestApi("/api/auth",{action:"cancelRecovery"});location.reload()}catch(e){status("recoveryStatus",e.message,true)}};
 $("githubLogin").onclick=async()=>{try{const data=await requestApi("/api/auth",{action:"github"});location.assign(data.redirect)}catch(e){status("authStatus",e.message,true)}};
 $("verifyCode").onclick=()=>authenticate("verify");
 $("resendCode").onclick=()=>authenticate("resend");
