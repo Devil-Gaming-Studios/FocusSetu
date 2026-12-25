@@ -47,7 +47,7 @@ Import this GitHub repository into a Vercel Hobby project. The configuration sel
 
 ```bash
 python -m unittest discover -s tests -v
-node --test tests/game.test.js
+node --test tests/game.test.js tests/ui.test.cjs
 ```
 
 The sample workflow runs offline. Live calls require a valid Sarvam API key and credits; test the model with your own key before submitting to the competition. The project uses [Sarvam Chat Completions v2](https://docs.sarvam.ai/api/token-factory/chat-completions).
