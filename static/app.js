@@ -172,7 +172,7 @@ async function boot(){
  const oauthFailed=/(?:[?&])error=oauth_failed(?:&|$)/.test(location.search||"");
  const failed=/(?:[?#&])error(?:_code|_description)?=/.test((location.search||"")+(location.hash||""));
  if(redirect)history.replaceState(null,"",location.pathname||"/");
- try{const health=await requestApi("/api/health");if(health.githubOAuth===true)$("githubLogin").hidden=false;if(health.otpConfirmation===true){$("otpFields").hidden=false;$("confirmationHint").textContent="Enter the verification code from your latest email, then verify."}}catch(_){}
+ try{const health=await requestApi("/api/health");if(health.emailConfirmationRequired===true){$("resendControls").hidden=false;$("confirmationHint").textContent="New players: check your latest email and open the confirmation link, then return to sign in."}if(health.githubOAuth===true)$("githubLogin").hidden=false;if(health.otpConfirmation===true){$("otpFields").hidden=false;$("confirmationHint").textContent="Enter the verification code from your latest email, then verify."}}catch(_){}
  try{let out;try{out=await requestApi("/api/auth")}catch(e){if(e.code!==401)throw e;out=await refreshSession()}if(out.authenticated)enterArcade(out.playerId)}
  catch(e){status("authStatus",e.code===401?(oauthFailed?"GitHub sign-in failed or expired. Try again.":failed?"Confirmation link invalid or expired. Enter your email and request a new message when the provider rate limit allows.":redirect?"If your email was confirmed, sign in now.":"Sign in or create an account to play."):e.message,e.code!==401)}
 }

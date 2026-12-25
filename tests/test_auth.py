@@ -60,7 +60,7 @@ class CacheTests(unittest.TestCase):
 class ConfirmationOAuthTests(unittest.TestCase):
     def setUp(self):auth.RESEND.clear()
     def test_resend_throttle(self):
-        with patch("session_auth.request",return_value={}) as req:
+        with patch("session_auth.confirmation_enabled",return_value=True),patch("session_auth.request",return_value={}) as req:
             payload={"action":"resend","email":"qa@example.com"}
             out,_=auth.action(payload,{"Host":"localhost:8000"})
             self.assertFalse(out["authenticated"])
@@ -90,3 +90,12 @@ class ConfirmationOAuthTests(unittest.TestCase):
                 req.assert_called_once_with("token?grant_type=pkce",{"auth_code":"abcde12345678","code_verifier":verifier})
                 self.assertIn("Max-Age=0",out[-1][1])
                 with self.assertRaises(auth.AuthError):auth.oauth_callback("abcde12345678",{})
+
+class ImmediateSignupTests(unittest.TestCase):
+    def test_signup_without_email_confirmation(self):
+        auth.RESEND.clear()
+        with patch("session_auth.confirmation_enabled",return_value=False),patch("session_auth.request",return_value={"access_token":"fake"}) as req,patch("session_auth.session_result",return_value=({"authenticated":True},[])):
+            result,_=auth.action({"action":"signup","email":"hello@example.com","password":"test-password"}, {})
+            self.assertTrue(result["authenticated"])
+            req.assert_called_once_with("signup",{"email":"hello@example.com","password":"test-password"})
+            with self.assertRaises(auth.AuthError):auth.action({"action":"resend","email":"hello@example.com"},{})

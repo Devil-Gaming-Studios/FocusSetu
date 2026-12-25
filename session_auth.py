@@ -18,9 +18,11 @@ def settings():
     key=(os.getenv("SUPABASE_PUBLISHABLE_KEY") or os.getenv("SUPABASE_ANON_KEY") or "").strip()
     return url,key
 
+def confirmation_enabled():return os.getenv("FOCUSSETU_REQUIRE_EMAIL_CONFIRMATION","0")=="1"
+
 def github_enabled():return os.getenv("FOCUSSETU_GITHUB_OAUTH","")=="1"
 
-def otp_enabled():return os.getenv("FOCUSSETU_OTP_CONFIRMATION","")=="1"
+def otp_enabled():return confirmation_enabled() and os.getenv("FOCUSSETU_OTP_CONFIRMATION","")=="1"
 
 def configured():
     url,key=settings()
@@ -49,7 +51,7 @@ def request(path, payload=None, access=None):
     except urllib.error.HTTPError as ex:
         try: code=json.loads(ex.read(4096)).get("error_code","")
         except (ValueError,TypeError):code=""
-        if code=="email_not_confirmed":raise AuthError("Email not confirmed. Open the confirmation instructions from your latest email, or request a new message.") from None
+        if code=="email_not_confirmed":raise AuthError("Email not confirmed. Open the confirmation instructions from your latest email, or request a new message." if confirmation_enabled() else "This existing account is awaiting confirmation. Ask the project owner to recover it without changing your password or data.") from None
         if ex.code==429 or code in ("over_email_send_rate_limit","over_request_rate_limit"):raise AuthError("Email or request limit reached. Wait before trying again; repeated requests may extend the wait.") from None
         if path.startswith("verify") and ex.code in (400,401,403,422):raise AuthError("Verification code is invalid or expired. Check the latest email, or request a new code.") from None
         if ex.code in (400,401,403,422):raise AuthError("Unable to sign in or complete the request. Check your details and verify your email.") from None
@@ -170,7 +172,10 @@ def action(payload,headers):
         verifier=secrets.token_urlsafe(48)
         challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
         fields=credentials(payload);throttle_email(fields["email"])
-        data=request("signup?"+urlencode({"redirect_to":site_origin(headers)}),{**fields,"code_challenge":challenge,"code_challenge_method":"s256"})
+        if confirmation_enabled():
+            data=request("signup?"+urlencode({"redirect_to":site_origin(headers)}),{**fields,"code_challenge":challenge,"code_challenge_method":"s256"})
+        else:
+            data=request("signup",fields)
         if data.get("access_token"):return session_result(data)
         return {"authenticated":False,"message":"If this address can register, check your latest email and follow the confirmation instructions."},[]
     if op=="verify":
@@ -179,6 +184,7 @@ def action(payload,headers):
         if not isinstance(token,str) or not re.fullmatch(r"[0-9]{6,8}",token):raise ValueError("Enter the 6–8 digit verification code.")
         return session_result(request("verify",{"email":email,"token":token,"type":"email"}))
     if op=="resend":
+        if not confirmation_enabled():raise AuthError("Email confirmation is not required for new accounts.")
         email=email_address(payload);throttle_email(email)
         request("resend?"+urlencode({"redirect_to":site_origin(headers)}),{"email":email,"type":"signup"})
         return {"authenticated":False,"message":"If this account needs confirmation, a new message was requested. Check your latest email."},[]

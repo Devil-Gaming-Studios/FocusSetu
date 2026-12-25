@@ -108,7 +108,7 @@ class Handler(SimpleHTTPRequestHandler):
                     result=community();community_cache.write(result)
                 self.json_response(result)
             elif path=="/api/health":
-                self.json_response({"status":"ok","authConfigured":auth.configured(),"otpConfirmation":auth.otp_enabled(),"githubOAuth":auth.github_enabled(),"serverKeyConfigured":bool(os.environ.get("SARVAM_API_KEY")),"aiSchemaVersion":2,"database":"supabase" if supabase_store.configured() else "unconfigured-or-legacy"})
+                self.json_response({"status":"ok","authConfigured":auth.configured(),"otpConfirmation":auth.otp_enabled(),"emailConfirmationRequired":auth.confirmation_enabled(),"githubOAuth":auth.github_enabled(),"serverKeyConfigured":bool(os.environ.get("SARVAM_API_KEY")),"aiSchemaVersion":2,"database":"supabase" if supabase_store.configured() else "unconfigured-or-legacy"})
             elif path=="/api/demo":
                 self.require_user()
                 self.json_response({"tasks":tasks_from(demo_tasks()),"source":"sample-fixture","model":None})
