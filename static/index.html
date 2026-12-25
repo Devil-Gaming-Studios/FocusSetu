@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="FocusSetu turns a multilingual brain dump into an editable task list and realistic focus blocks.">
+<link rel="stylesheet" href="/styles.css"><link rel="icon" href="/icon.svg" type="image/svg+xml">
+<title>FocusSetu — From chaos to clarity</title></head>
+<body>
+<header class="top"><div class="brand"><img src="/icon.svg" alt=""><strong>focus<span>setu</span></strong><small>studio</small></div><div class="headright"><span class="dot"></span> local-first planner <span class="pill">IST · +05:30</span></div></header>
+<main>
+<section class="hero">
+<div><p class="overline">THE ANTI-PROCRASTINATION AGENT / 01</p><h1>Less overwhelm.<br>More <em>done.</em></h1><p class="subtitle">Dump what's on your mind, in the language that feels natural. Review the tasks. Turn your real deadlines into a realistic plan.</p><div class="hero-tags"><span>सरल. सुलझा हुआ.</span><span>ENGLISH · हिन्दी · HINGLISH</span></div></div>
+<div class="hero-card"><p class="overline">YOUR WORKFLOW</p><div class="steps"><span>01</span><div><strong>Capture</strong><small>Messy notes → structured tasks</small></div></div><div class="steps"><span>02</span><div><strong>Review</strong><small>Adjust estimates &amp; deadlines</small></div></div><div class="steps"><span>03</span><div><strong>Plan</strong><small>Focus blocks + calendar export</small></div></div></div>
+</section>
+<section class="card capture"><div class="section-head"><div><p class="overline">STEP 01</p><h2>Capture your brain dump</h2></div><span class="badge">SARVAM 105B</span></div>
+<label for="notes">What's on your plate?</label><textarea id="notes" maxlength="6000" placeholder="Kal DSA graph practice karni hai, project proposal 28 December 10pm se pehle submit karna hai, teammate ko call karo..."></textarea>
+<div class="key-row"><label for="key">Sarvam API key <small>(used only for extraction, never saved)</small></label><input type="password" id="key" autocomplete="off" placeholder="Paste your Indus API key"></div>
+<div class="actions"><button class="primary" id="extract">Extract tasks <span>↗</span></button><button id="demo">Try example (offline)</button><button id="manual">+ Manual task</button></div>
+<p class="hint">AI estimates are suggestions; review every task. Extraction sends the note to Sarvam. Sample mode uses a labeled fixture, not AI.</p><p id="status" class="status" aria-live="polite"></p>
+</section>
+<section class="card review"><div class="section-head"><div><p class="overline">STEP 02</p><h2>Review your tasks</h2></div><span class="badge subtle" id="source">MANUAL</span></div>
+<div id="taskList" class="task-list"></div><button id="addTask" class="dashed">+ Add another task</button>
+</section>
+<section class="card settings"><div class="section-head"><div><p class="overline">STEP 03</p><h2>Make time for it</h2></div><span class="badge">5 MIN BREAKS</span></div>
+<div class="settings-grid"><label>Daily start<input type="time" id="start" value="18:00"></label><label>Daily end<input type="time" id="end" value="22:00"></label><label>Plan horizon (days)<input type="number" id="days" value="7" min="1" max="14"></label><label>Session minutes<input type="number" id="chunk" value="25" min="15" max="90"></label></div>
+<p class="hint">Planner uses the same daily focus window and puts nearest deadlines first. It won't place blocks after a deadline. Adjust your window to include only time you can actually work.</p><button class="primary" id="plan">Build my plan <span>→</span></button><p id="planStatus" class="status" aria-live="polite"></p></section>
+<section id="results" class="card results" hidden><div class="section-head"><div><p class="overline">YOUR PLAN</p><h2>Focus timeline</h2></div><button id="export" class="outline">↓ Calendar (.ics)</button></div><div id="metrics" class="metrics"></div><div id="risks"></div><div id="blocks"></div></section>
+</main><footer>FocusSetu · Built for the Sarvam Year-End Hackathon · Demo never fabricates live AI results.</footer><script src="/app.js" defer></script></body></html>
