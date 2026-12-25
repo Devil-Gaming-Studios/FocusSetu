@@ -1,5 +1,6 @@
 """Durable, opt-in community using server-only Upstash Redis REST credentials."""
 import hashlib,json,os,re,time,uuid,urllib.request,urllib.error
+import supabase_store
 PREFIX="focussetu:v2:"
 RANK=PREFIX+"rank"
 PLAYERS=PREFIX+"players"
@@ -40,7 +41,35 @@ def snapshot(db):
             p=json.loads(payload);p.pop("owner",None);posts.append(p)
     return {"players":players,"posts":posts}
 
+def supabase_community(data=None,rpc=supabase_store.rpc):
+    if data is None:
+        return rpc("focussetu_snapshot",{})
+    if not isinstance(data,dict):raise ValueError("Expected an object.")
+    action=data.get("action")
+    if action not in ("publish","remove","post","removePost"):raise ValueError("Unknown community action.")
+    owner,public=identity(data.get("token"))
+    stats={"nickname":None,"minutes":None,"goals":None}
+    status=None;post_id=None
+    if action in ("publish","post"):
+        stats=validate_stats(data,public)
+    if action=="post":
+        status=data.get("status","")
+        if not isinstance(status,str) or len(status)>160:raise ValueError("Status is limited to 160 characters.")
+        status=status.strip()
+        if any(ord(c)<32 for c in status):raise ValueError("Status may not contain control characters.")
+        post_id=uuid.uuid4().hex
+    elif action=="removePost":
+        post_id=data.get("postId")
+        if not isinstance(post_id,str) or not re.fullmatch(r"[a-f0-9]{32}",post_id):raise ValueError("Invalid post.")
+    result=rpc("focussetu_mutate",{"p_action":action,"p_owner":owner,"p_player":public,
+        "p_nickname":stats["nickname"],"p_minutes":stats["minutes"],"p_goals":stats["goals"],
+        "p_status":status,"p_post":post_id})
+    if not isinstance(result,dict):raise RuntimeError("Unexpected database response.")
+    if "error" in result:raise ValueError(result["error"])
+    return result
+
 def community(data=None,db=call):
+    if db is call and supabase_store.configured():return supabase_community(data)
     if data is None:return snapshot(db)
     if not isinstance(data,dict):raise ValueError("Expected an object.")
     action=data.get("action")

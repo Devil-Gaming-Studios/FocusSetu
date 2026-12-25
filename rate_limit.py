@@ -1,6 +1,7 @@
 """Small privacy-preserving budget guard for public shared Sarvam credits."""
 import hashlib,hmac,ipaddress,os,threading,time
 from community import call,PREFIX
+import supabase_store
 class QuotaExceeded(Exception): pass
 LOCK=threading.Lock()
 memory={}
@@ -20,6 +21,9 @@ def reserve(ip,key,now=None,db=call):
     day=int(now//86400)
     ident=client_digest(ip,key)
     g=PREFIX+"ai:global:"+str(day);c=PREFIX+"ai:client:"+str(day)+":"+ident;s=PREFIX+"ai:gap:"+ident
+    if db is call and supabase_store.configured():
+        if supabase_store.rpc("focussetu_reserve_ai",{"p_client":ident}) is not True:raise QuotaExceeded("Shared AI limit reached. Wait 20 seconds or try tomorrow; manual quests still work.")
+        return
     configured=bool((os.getenv("UPSTASH_REDIS_REST_URL") or os.getenv("KV_REST_API_URL")) and (os.getenv("UPSTASH_REDIS_REST_TOKEN") or os.getenv("KV_REST_API_TOKEN")))
     if configured:
         # Atomically reserve before calling the model. Fail closed if Redis fails.

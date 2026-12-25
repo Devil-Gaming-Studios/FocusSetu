@@ -4,6 +4,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json, os, urllib.request, urllib.error
 from community import community
+import supabase_store
 from rate_limit import reserve, QuotaExceeded
 from planner import IST, tasks_from, build_plan, demo_tasks, parse_due
 
@@ -84,7 +85,7 @@ class Handler(SimpleHTTPRequestHandler):
             try: self.json_response(community())
             except RuntimeError as ex: self.json_response({"error":str(ex)},503)
         elif self.path == "/api/health":
-            self.json_response({"status":"ok","serverKeyConfigured":bool(os.environ.get("SARVAM_API_KEY")),"aiSchemaVersion":2})
+            self.json_response({"status":"ok","serverKeyConfigured":bool(os.environ.get("SARVAM_API_KEY")),"aiSchemaVersion":2,"database": "supabase" if supabase_store.configured() else "unconfigured-or-legacy"})
         elif self.path == "/api/demo":
             self.json_response({"tasks":tasks_from(demo_tasks()),"source":"sample-fixture","model":None})
         elif self.path in ("/","/index.html","/styles.css","/game.js","/app.js","/icon.svg"):
