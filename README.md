@@ -17,31 +17,31 @@ python app.py
 # Open http://127.0.0.1:8000
 ```
 
-Click **Try example (offline)** to explore the plan without credentials, or extract quests from your notes directly when shared server AI is configured; otherwise use a private fallback key from [Indus](https://indus.sarvam.ai/). The offline fixture is not a live AI response.
+Click **Play tutorial (offline)** to explore the plan without credentials, or extract quests from your notes directly when shared server AI is configured; otherwise use a private fallback key from [Indus](https://indus.sarvam.ai/). The offline fixture is not a live AI response.
 
 To enable shared server AI, set `SARVAM_API_KEY` in your process environment (don't commit secrets). Shells do not automatically load .env.example.
 
 ### Demo in 90 seconds
-1. Click Try example. Review the four sample tasks and estimates.
+1. Click Play tutorial. Review the four sample tasks and estimates.
 2. Set a two-hour daily window and two-day horizon.
 3. Build the timeline. Observe capacity warnings and earliest deadlines first.
 4. Edit an estimate or mark a task complete, and rebuild.
 5. Export .ics, then import into a calendar of your choice.
-6. For a live model demonstration, enter your own key and paste: `Kal 7 baje se pehle graphs practice karni hai; Friday 10pm tak proposal submit karo; teammate ko call karna hai.` Review the model's interpretation before generating a schedule.
+6. For a live model demonstration on the hosted version, no key is required. Paste: `Kal 7 baje se pehle graphs practice karni hai; Friday 10pm tak proposal submit karo; teammate ko call karna hai.` Review the model's interpretation before generating a schedule.
 
 ## Why it matters
 Students and working people frequently express obligations as messy notes or messages. Generic chat can make a task list that looks reasonable but is impossible to fit into the available day. FocusSetu splits the problem: Sarvam interprets natural language; a predictable scheduling algorithm enforces the constraints.
 
 ## Architecture
 
-- **Capture**: user enters notes and supplies a key. Python makes an HTTPS POST to `https://api.sarvam.ai/v2/chat/completions`, using `sarvam-105b`, the `api-subscription-key` header, reasoning disabled and JSON output mode. Results are validated for size, task estimates, priority, and ISO-format deadlines.
+- **Capture**: user enters notes; the server supplies its private configured key, or an optional private visitor key is used only if shared AI is unconfigured. Python makes an HTTPS POST to `https://api.sarvam.ai/v2/chat/completions`, using `sarvam-105b`, the `api-subscription-key` header, reasoning disabled and strict JSON-schema output. Results are validated for size, task estimates, priority, and ISO-format deadlines.
 - **Review**: the browser renders text using DOM text values (not injected HTML), lets the user edit, complete, delete or add tasks, and stores only the reviewable tasks in localStorage.
 - **Plan**: earliest deadline first with priority tie-breaks. Each task can be split into focus blocks, with a five-minute gap between sessions. The planner starts at the current time within the daily window, never plans after an explicit deadline, and reports overdue and unallocated minutes instead of promising impossible work. Date-only due dates are interpreted as 23:59 IST. All times are IST.
 - **Act**: downloads standards-inspired ICS events with UTC timestamps; import is manual. No implicit calendar or email access.
 
 ## Deploy to Vercel
 
-Import this GitHub repository into a Vercel Hobby project. The configuration selects static assets from `static/` and Python file-based functions from `api/`; leave the framework preset as Other. No build command, paid addons or custom domain are required. Add server-only Production `SARVAM_API_KEY` to enable shared AI. The public demo uses a fixture and manual task input. A configured server credential is used automatically and never exposed. Redis atomically caps shared requests at 30/day globally, 5 per client IP hash/day, and a 20-second per-client gap. Unconfigured Redis uses conservative per-instance limits, which cannot guarantee a global cap across cold starts. Configured Redis errors fail closed. Notes are limited to 3,000 characters and output to 1,600 tokens; unsuccessful attempts also count against limits.
+Import this GitHub repository into a Vercel Hobby project. The configuration selects static assets from `static/` and Python file-based functions from `api/`; leave the framework preset as Other. No build command, paid addons or custom domain are required. Add server-only Production `SARVAM_API_KEY` to enable shared AI. The public demo uses a fixture and manual task input. A configured server credential is used automatically and never exposed. Redis atomically caps shared requests at 30/day globally, 5 per client IP hash/day, and a 20-second per-client gap. Unconfigured Redis uses conservative per-instance limits (8 shared attempts per UTC day, 2 per client per UTC day, 20-second gap); these cannot guarantee a global cap across cold starts. Configured Redis errors fail closed. Notes are limited to 3,000 characters and output to 1,600 tokens; unsuccessful attempts also count against limits.
 
 ## Verification
 
@@ -50,11 +50,11 @@ python -m unittest discover -s tests -v
 node --test tests/game.test.js tests/ui.test.cjs
 ```
 
-The sample workflow runs offline. Live calls require a valid Sarvam API key and credits; test the model with your own key before submitting to the competition. The project uses [Sarvam Chat Completions v2](https://docs.sarvam.ai/api/token-factory/chat-completions).
+The sample workflow runs offline. Live production smoke test passed: a request containing only `Read Java notes for 10 minutes.` (no visitor key) returned HTTP 200, `sarvam-105b`, and a validated 10-minute task. Health reported shared server AI configured; deployed HTML and JS matched tested source, with no credentials embedded. Shared Redis connection and cross-device community operation remain pending verification. The project uses [Sarvam Chat Completions v2](https://docs.sarvam.ai/api/token-factory/chat-completions).
 
 ## Privacy and limitations
 
-Notes are sent to Sarvam only when you click Extract; do not paste sensitive content. The key is sent to the same-origin backend for that request and is not stored by this app. Use localhost or HTTPS if deployed. Shared server key use is bounded by the rate limiter; keep it in the server-only environment and monitor provider credits. Local task records can be removed individually or by clearing site data. The schedule assumes a single repeating daily window in IST; it does not sync external calendars, check existing commitments or perform tasks for you. AI interpretations and estimated effort are suggestions.
+Notes are sent to Sarvam only when you click Extract; do not paste sensitive content. The server credential stays in encrypted server-only configuration; optional visitor fallback keys are sent to the same-origin backend only for that extraction and never stored by this app. Use localhost or HTTPS if deployed. Shared server key use is bounded by the rate limiter; keep it in the server-only environment and monitor provider credits. Local task records can be removed individually or by clearing site data. The schedule assumes a single repeating daily window in IST; it does not sync external calendars, check existing commitments or perform tasks for you. AI interpretations and estimated effort are suggestions.
 
 ## Attribution and submission
 
