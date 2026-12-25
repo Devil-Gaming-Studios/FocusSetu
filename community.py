@@ -5,8 +5,8 @@ RANK=PREFIX+"rank"
 PLAYERS=PREFIX+"players"
 FEED=PREFIX+"feed"
 def call(*parts):
-    url=os.environ.get("UPSTASH_REDIS_REST_URL","")
-    token=os.environ.get("UPSTASH_REDIS_REST_TOKEN","")
+    url=os.environ.get("UPSTASH_REDIS_REST_URL") or os.environ.get("KV_REST_API_URL","")
+    token=os.environ.get("UPSTASH_REDIS_REST_TOKEN") or os.environ.get("KV_REST_API_TOKEN","")
     if not url or not token: raise RuntimeError("Shared database is not configured. Local quests and timer still work.")
     if not url.startswith("https://"): raise RuntimeError("Shared database connection is invalid.")
     req=urllib.request.Request(url.rstrip("/"),data=json.dumps(parts).encode(),headers={"Content-Type":"application/json","Authorization":"Bearer "+token})
